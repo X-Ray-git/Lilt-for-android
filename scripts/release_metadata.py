@@ -1,26 +1,37 @@
 #!/usr/bin/env python3
-"""Validate a stable release and generate its signed manifest input."""
+"""Bind a personal mod release to the upstream base version and the tagged commit."""
 import argparse
 import hashlib
 import json
 import os
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 
-def versions():
+def versions(tag):
     gradle = Path('app/build.gradle.kts').read_text(encoding='utf-8')
     name = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', gradle, re.M)
-    code = re.search(r'^\s*versionCode\s*=\s*(\d+)', gradle, re.M)
     sdk = re.search(r'^\s*minSdk\s*=\s*(\d+)', gradle, re.M)
     app = re.search(r'^\s*applicationId\s*=\s*"([^"]+)"', gradle, re.M)
-    if not all((name, code, sdk, app)):
+    if not all((name, sdk, app)):
         raise SystemExit('Could not read version configuration from app/build.gradle.kts')
     if not re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', name.group(1)):
         raise SystemExit('versionName must be a stable X.Y.Z version')
-    return name.group(1), int(code.group(1)), int(sdk.group(1)), app.group(1)
+    base = name.group(1)
+    if not re.fullmatch(r'v' + re.escape(base) + r'-mod\.[1-9]\d*', tag):
+        raise SystemExit(f'Tag must match v{base}-mod.N')
+    def git(*args):
+        return subprocess.check_output(['git', *args], text=True).strip()
+    if git('rev-parse', '--is-shallow-repository') != 'false':
+        raise SystemExit('Fetch the complete history to compute versionCode')
+    sha = git('rev-parse', 'HEAD')
+    if os.environ.get('GITHUB_SHA', sha) != sha or git('rev-parse', f'refs/tags/{tag}^{{commit}}') != sha:
+        raise SystemExit('Tag, CI trigger and checked out commit must match')
+    count = int(git('rev-list', '--count', 'HEAD'))
+    return f'{base}-{sha[:9]}', count, int(sdk.group(1)), app.group(1)
 
 
 def request(url):
@@ -32,12 +43,7 @@ def request(url):
         return response.read()
 
 
-def validate(repo, tag):
-    name, code, _, _ = versions()
-    if tag != 'v' + name:
-        raise SystemExit(f'Tag {tag} does not match versionName {name}')
-    if code < 1:
-        raise SystemExit('versionCode must be positive')
+def validate(repo, code):
     try:
         release = json.loads(request(f'https://api.github.com/repos/{repo}/releases/latest'))
     except urllib.error.HTTPError as error:
@@ -53,8 +59,10 @@ def validate(repo, tag):
 
 
 def generate(repo, tag, apk, output):
-    name, code, sdk, app = versions()
+    name, code, sdk, app = versions(tag)
     apk_path = Path(apk)
+    if apk_path.name != f'Lilt_android_{name}+{code}_universal.apk':
+        raise SystemExit('APK filename does not match the tagged build')
     digest = hashlib.sha256()
     with apk_path.open('rb') as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
@@ -64,7 +72,7 @@ def generate(repo, tag, apk, output):
         'versionCode': code,
         'packageName': app,
         'minSdk': sdk,
-        'apkUrl': f'https://github.com/{repo}/releases/download/{tag}/Lilt.apk',
+        'apkUrl': f'https://github.com/{repo}/releases/download/{tag}/{apk_path.name}',
         'sha256': digest.hexdigest(),
         'size': apk_path.stat().st_size,
         'notes': Path('RELEASE_NOTES.md').read_text(encoding='utf-8').strip(),
@@ -81,7 +89,12 @@ if __name__ == '__main__':
     parser.add_argument('--output')
     args = parser.parse_args()
     if args.action == 'validate':
-        validate(args.repo, args.tag)
+        name, code, _, package = versions(args.tag)
+        validate(args.repo, code)
+        print(f'LILT_VERSION_NAME={name}')
+        print(f'LILT_VERSION_CODE={code}')
+        print(f'LILT_PACKAGE={package}')
+        print(f'APK_NAME=Lilt_android_{name}+{code}_universal.apk')
     else:
         if not args.apk or not args.output:
             parser.error('generate requires --apk and --output')

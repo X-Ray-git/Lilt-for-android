@@ -112,7 +112,8 @@ class UpdateRepository(context: Context, private val client: OkHttpClient = OkHt
     }
 
     companion object {
-        private const val LATEST_RELEASE = "https://api.github.com/repos/Amamiya23/Lilt-for-android/releases/latest"
+        // [CUSTOM] This build verifies only manifests signed by the personal Lilt release key.
+        private const val LATEST_RELEASE = "https://api.github.com/repos/X-Ray-git/Lilt-for-android/releases/latest"
     }
 }
 

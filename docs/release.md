@@ -1,64 +1,43 @@
-# 稳定版发布
+# 个人版 Android 发布
 
-只通过公开的 GitHub Release 分发 APK。设置页从最新稳定版 Release 读取 `update.json` 和 `update.sig`，校验后下载 `Lilt.apk`。不要将私钥、keystore 或密码提交到仓库。
+`main` 保留上游代码，`codex/custom-enhancements` 用于个人定制。仅向 `X-Ray-git/Lilt-for-android` 推送定制分支和发布标签。工作流校验仓库名、已推送的标签和实际构建提交，再把成功签名的版本发布为 Latest。
 
-应用启动时自动检查，成功检查之间至少间隔 24 小时；手动检查不受间隔限制。发现更新后仅在设置入口和设置页提示，用户主动下载并通过系统安装器确认安装。自动检查失败不会打断用户，下次启动可重试；不自动下载或在后台发送通知。
+## 安装与升级
 
-## 一次性准备
+- 正式版使用 `com.lilt.app` 和个人签名。它与上游同包名，不能共存或直接相互覆盖。迁移前先备份需要保留的数据，卸载会清除应用私有数据。
+- 调试版使用 `com.lilt.app.debug`，可与正式版共存。调试版不内置正式版的更新公钥。
+- 安装个人版后，应用从本仓库的最新正式 Release 检查更新。下载由用户发起，系统安装器负责确认安装。
 
-在仓库外的安全位置生成一套 Android 签名密钥，APK 和更新清单共用它。已经生成 `lilt-release.jks` 的话，无需重新生成：
+## 维护签名
 
-```powershell
-keytool -genkeypair -v -keystore lilt-release.jks -alias lilt -keyalg RSA -keysize 4096 -validity 10000
-```
+APK 和更新清单使用同一套 Lilt 专用 RSA 密钥。别名为 `lilt`，密钥口令与密钥库口令相同。请在 GitHub 以外另行安全备份密钥库与口令，并限制对仓库和工作流的写权限。
 
-别名固定为 `lilt`，密钥口令须与密钥库口令相同。工作流会在构建前从密钥库提取公钥并嵌入 APK，应用内只包含公钥。无需自行生成或提交公钥；普通本地构建默认没有公钥，因此不能检查更新。公开仓库和 Release 是应用不带凭据访问更新的前提。
-
-将下列值添加到仓库 Settings → Secrets and variables → Actions 的 repository secrets：
-
-| Secret | 值 |
+| Actions Secret | 内容 |
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64` | 密钥库文件的 Base64 文本 |
-| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEYSTORE_PASSWORD` | 密钥库口令 |
 
-Windows PowerShell 中可在密钥库所在目录运行以下命令，将 Base64 内容复制到剪贴板，然后粘贴为 `ANDROID_KEYSTORE_BASE64`：
+只提交 `app/src/release/assets/update_public_key.pem` 公钥。CI 会比对 APK 内公钥、仓库公钥和签名证书的公钥，打包、验签通过后才发布。请勿把私钥、密钥库和口令写入源码、日志、Release 或构建归档。
 
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\lilt-release.jks))) | Set-Clipboard
+## 发布流程
+
+1. 在定制分支同步上游并验证改动。保留 `app/build.gradle.kts` 内上游的三段式基础版本，例如 `0.1.1`。更新 `RELEASE_NOTES.md`，这份说明也会显示在应用内。
+2. 完成提交，确认 `origin` 指向个人仓库，且工作区干净。使用完整 Git 历史。每个新版本都要有新的提交，以便构建号递增。
+3. 推送定制分支，在同一个提交上创建新的 `vX.Y.Z-mod.N` 标签并推送。以下示例用于基于 0.1.1 的第二次定制发布。
+
+```bash
+git switch codex/custom-enhancements
+git push origin HEAD:refs/heads/codex/custom-enhancements
+tag=v0.1.1-mod.2
+git tag "$tag" HEAD
+git push origin "refs/tags/$tag"
 ```
 
-在 GitHub 之外安全备份密钥库及密码。后续发布必须使用同一个密钥：直接替换会导致已安装的应用无法验证更新清单，也无法覆盖安装。共用密钥意味着它泄露会同时影响 APK 和更新清单的签名。Debug 构建通常使用不同签名，不能被正式 APK 覆盖安装；开发机需要卸载 debug 版后安装正式版，卸载会删除应用数据。
+4. 在 Actions 中确认 Release 成功，核对远程标签、运行的 head SHA、APK 名称中的九位提交哈希和安装包版本。版本名采用基础版本加短哈希，版本号为完整历史的提交数。CI 会拒绝小于等于前一个正式版的版本号。避免对已发布历史做变基或压缩。
+5. 从 Release 下载四份文件。用 `sha256sum -c *.apk.sha256` 检查 APK，用 `apksigner verify --print-certs` 核对证书，使用下列命令验证清单原始字节的签名。清单里的包名、版本、下载链接、字节数和 SHA-256 必须与 APK 相符。
 
-## 发布新版本
+```bash
+openssl dgst -sha256 -verify app/src/release/assets/update_public_key.pem -signature update.sig update.json
+```
 
-1. 修改 `app/build.gradle.kts` 中的 `versionName` 和 `versionCode`。`versionName` 使用稳定版 `X.Y.Z`；`versionCode` 每次必须大于上一个正式版。
-2. 更新 `RELEASE_NOTES.md`，它同时用于 GitHub Release 和应用内更新说明。
-3. 提交这些修改并推送，然后创建与版本完全一致的 tag，例如 `git tag v0.2.0`，再执行 `git push origin v0.2.0`。
-4. GitHub Actions 检查 tag 与版本、比较上一个正式版的 `versionCode`、运行单元测试、构建并签署 APK，最后创建草稿并上传三个资源。只有资源全部上传成功后才发布并标记为 Latest。
-5. 在 GitHub Actions 和 Release 页面确认结果，并使用正式签名版在设备上验证检查、下载和安装。
-
-如果上传失败，Release 可能仍是草稿；检查原因并删除该草稿后再重新运行工作流。不要更改已发布版本的资源，修复问题应使用更高版本重新发布。可以在 GitHub 仓库设置中启用不可变 Release。
-
-### 使用小号 Actions 构建
-
-当主账号暂时无法运行 Actions 时，可以在 `Amamiya233/Lilt-for-android` 构建，在 `Amamiya23/Lilt-for-android` 发布。小号仓库也需要配置相同的两个 Secrets，并启用 Actions。工作流始终针对主仓库校验版本，并生成指向主仓库的 APK 地址；小号运行只上传名为 `release-assets` 的 Actions artifact，不创建小号 Release。
-
-1. 将相同提交推送到两个仓库，在两个仓库创建指向该提交的版本 tag。主仓库的 Actions 在计费锁定期间可能无法运行，不影响使用小号构建。
-2. 等待小号仓库该 tag 对应的 Release 工作流成功。下载该次运行的 artifact，例如：
-
-   ```powershell
-   gh run download <运行ID> --repo Amamiya233/Lilt-for-android --name release-assets --dir release-assets
-   ```
-
-3. 检查下载的 `Lilt.apk`、`update.json` 和 `update.sig` 完整，再使用对主仓库有发布权限的 GitHub 账号创建主仓库 Release。例如：
-
-   ```powershell
-   gh release create v0.2.0 --repo Amamiya23/Lilt-for-android --verify-tag --draft --title v0.2.0 --notes-file RELEASE_NOTES.md release-assets/Lilt.apk release-assets/update.json release-assets/update.sig
-   gh release edit v0.2.0 --repo Amamiya23/Lilt-for-android --draft=false --latest
-   ```
-
-   发布前确认 tag 指向预期提交、清单里的 APK 地址指向主仓库，并确认 APK 摘要和清单签名。不要修改签名后的清单，否则验证会失败。上述 `v0.2.0` 换成实际版本。
-
-## 清单协议
-
-`update.json` 是 UTF-8 JSON，包含 `versionName`、`versionCode`、`packageName`、`minSdk`、`apkUrl`、`sha256`、`size` 和 `notes`。`update.sig` 是对 `update.json` **原始文件字节**使用 RSA SHA-256 生成的二进制签名；修改换行或重新格式化 JSON 都会使签名失效。`sha256` 是最终签名 APK 的十六进制摘要，`size` 是字节数。
+APK 文件名为 `Lilt_android_<基础版本>-<短哈希>+<版本号>_universal.apk`，同时上传对应的 `.apk.sha256`、`update.json` 和 `update.sig`。发布中断时先检查是否存在未完成的草稿。已公开版本的文件和标签应保持不变，修复通过下一次发布交付。

@@ -1,5 +1,9 @@
 # Lilt for Android
 
+本分支是 [上游 Lilt](https://github.com/Amamiya23/Lilt-for-android) 的个人定制版，增加了桌面小组件。[下载个人版](https://github.com/X-Ray-git/Lilt-for-android/releases/latest) · [发布说明](docs/release.md)
+
+正式版与上游使用相同包名和不同签名，无法共存或直接覆盖。卸载前请先备份需要保留的数据。调试版使用独立的 `com.lilt.app.debug`。
+
 使用 Kotlin 的 Lilt 安卓端，支持 Android 12（API 31）及以上版本。
 > 为了更贴合移动端体验，所以和桌面版Lilt有很大出入。后续可能考虑统一跨平台开发方式。
 

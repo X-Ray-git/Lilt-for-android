@@ -1,5 +1,5 @@
 """Capture phone/tablet, theme and font variants; restore emulator settings afterward."""
-from capture_android import adb, capture, OUT
+from capture_android import ACTIVITY, APP_ID, adb, capture, OUT
 
 
 def setting(name):
@@ -40,6 +40,6 @@ if __name__ == "__main__":
         for name, value in original.items():
             adb("shell", "settings", "put", "system", name, value)
         adb("shell", "cmd", "uimode", "night", night)
-        adb("shell", "am", "force-stop", "com.lilt.app")
-        adb("shell", "am", "start", "-W", "-n", "com.lilt.app/.MainActivity")
+        adb("shell", "am", "force-stop", APP_ID)
+        adb("shell", "am", "start", "-W", "-n", ACTIVITY)
     print("Saved the native layout matrix and restored emulator settings.")

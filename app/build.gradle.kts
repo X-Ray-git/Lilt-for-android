@@ -11,11 +11,17 @@ android {
         applicationId = "com.lilt.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
+        // [CUSTOM] The personal release workflow supplies the full history count and short SHA.
+        versionCode = providers.environmentVariable("LILT_VERSION_CODE").orNull?.toInt() ?: 2
         versionName = "0.1.1"
+        providers.environmentVariable("LILT_VERSION_NAME").orNull?.let { versionName = it }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        debug {
+            // [CUSTOM] Keep development installs separate from the signed release.
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

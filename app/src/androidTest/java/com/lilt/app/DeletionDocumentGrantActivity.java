@@ -9,7 +9,7 @@ import android.net.Uri;
 public class DeletionDocumentGrantActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        grantUriPermission("com.lilt.app",
+        grantUriPermission(BuildConfig.APPLICATION_ID,
             Uri.parse("content://com.lilt.app.test.deletion.documents/"),
             Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);

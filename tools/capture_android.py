@@ -3,8 +3,11 @@ import subprocess
 import time
 from pathlib import Path
 import argparse
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
+APP_ID = re.search(r'applicationId\s*=\s*"([^"]+)"', (ROOT / "app/build.gradle.kts").read_text()).group(1) + ".debug"
+ACTIVITY = f"{APP_ID}/com.lilt.app.MainActivity"
 OUT = ROOT / ".impeccable/review"
 ADB = "C:/PortableApps/platform-tools/adb.exe"
 DEVICE = "emulator-5554"
@@ -15,8 +18,8 @@ def adb(*args):
 
 
 def capture(screen, prefix="phone", preview=True):
-    adb("shell", "am", "force-stop", "com.lilt.app")
-    args = ["shell", "am", "start", "-W", "-n", "com.lilt.app/.MainActivity"]
+    adb("shell", "am", "force-stop", APP_ID)
+    args = ["shell", "am", "start", "-W", "-n", ACTIVITY]
     if preview:
         args += ["--ez", "design_preview", "true", "--es", "preview_screen", screen]
     adb(*args)
@@ -33,7 +36,7 @@ def capture(screen, prefix="phone", preview=True):
     # Compose semantics can be available while Android's starting window still covers the app.
     for attempt in range(16):
         windows = adb("shell", "dumpsys", "window", "windows").stdout.decode("utf-8")
-        if "Splash Screen com.lilt.app" not in windows:
+        if f"Splash Screen {APP_ID}" not in windows:
             break
         time.sleep(.5)
     else:

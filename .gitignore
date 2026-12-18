@@ -22,6 +22,10 @@ account-*-check.log
 navigation-device-check.log
 **/__pycache__/
 app/src/main/assets/update_public_key.pem
+*.jks
+*.keystore
+*.p12
+key.properties
 .github/*
 !.github/workflows/
 .github/workflows/*
