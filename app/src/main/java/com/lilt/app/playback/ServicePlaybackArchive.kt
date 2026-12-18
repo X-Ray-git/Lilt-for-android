@@ -28,7 +28,7 @@ import java.io.File
 /** Service-owned persistence continues when the Activity and its controller are gone. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class ServicePlaybackArchive(context: Context, private val player: Player, serviceScope: CoroutineScope) {
-    private val store = ArchiveFile(File(context.filesDir, "playback-queue.json"))
+    private val store = archiveFile(context)
     private val writerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pending = Channel<QueueArchive>(Channel.CONFLATED)
     private var last: QueueArchive? = null
@@ -150,5 +150,11 @@ internal class ServicePlaybackArchive(context: Context, private val player: Play
         }
     }
 
-    private companion object { const val ROOT = "lilt-recent" }
+    companion object {
+        private const val ROOT = "lilt-recent"
+        private fun archiveFile(context: Context) = ArchiveFile(File(context.filesDir, "playback-queue.json"))
+
+        /** A widget may be added before the playback service has ever been started this boot. */
+        fun readSaved(context: Context): QueueArchive? = archiveFile(context).read()
+    }
 }

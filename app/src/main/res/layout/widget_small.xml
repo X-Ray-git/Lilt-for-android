@@ -1,0 +1,45 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_card"
+    style="@style/WidgetCard">
+    <include layout="@layout/widget_tint" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingHorizontal="8dp"
+        android:paddingBottom="6dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp">
+            <ImageView
+                android:id="@+id/widget_cover"
+                android:contentDescription="@string/widget_open"
+                style="@style/WidgetCover"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="12dp" />
+            <include layout="@layout/widget_info" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/widget_actions"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:orientation="horizontal">
+            <include layout="@layout/widget_controls"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="3" />
+            <ImageButton
+                android:id="@+id/widget_heart"
+                android:contentDescription="@string/widget_like"
+                style="@style/WidgetHeart"
+                android:layout_width="0dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+    </LinearLayout>
+    <ProgressBar android:id="@+id/widget_progress" style="@style/WidgetProgress" />
+</FrameLayout>

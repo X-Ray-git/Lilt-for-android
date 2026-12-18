@@ -152,7 +152,7 @@ fun LiltApp(vm: LiltViewModel) {
                             }, contentKey = { it.first }, label = "page") { (destination, _) ->
                             Box(Modifier.fillMaxSize()) {
                                 val page: @Composable () -> Unit = { when (destination) {
-                                    Destination.Home -> HomeScreen(state, profile, vm, bottomPadding, onMore)
+                                    Destination.Home -> HomeScreen(state, profile, vm, bottomPadding, player.current?.id, onMore)
                                     Destination.Search -> SearchScreen(state, vm, bottomPadding, onMore)
                                     Destination.Library -> LibraryScreen(state, profile, vm, bottomPadding)
                                     Destination.Settings -> SettingsScreen(state, profile, vm)

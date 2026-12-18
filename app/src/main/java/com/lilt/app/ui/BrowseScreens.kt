@@ -60,13 +60,10 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 @Composable
-fun HomeScreen(state: AppState, profile: Profile?, vm: LiltViewModel, bottomPadding: Dp, onSongMore: (Song) -> Unit) {
-    val currentSongId by remember(vm.player) {
-        vm.player.map { it.current?.id }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = vm.player.value.current?.id)
+fun HomeScreen(state: AppState, profile: Profile?, vm: LiltViewModel, bottomPadding: Dp,
+    currentSongId: String?, onSongMore: (Song) -> Unit) {
     val home = state.home
     // The first QQ shelf is the lucky one; without an account the day's chart songs stand in.
     val lucky = (home.shelves.firstOrNull { it.title.contains("幸运") } ?: home.shelves.firstOrNull()) ?: home.songs.takeIf { it.isNotEmpty() }?.let {

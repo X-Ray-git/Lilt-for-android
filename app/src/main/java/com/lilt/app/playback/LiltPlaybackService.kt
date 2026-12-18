@@ -149,7 +149,8 @@ class LiltPlaybackService : MediaLibraryService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val controls = NotificationControls(this, player, app.repository, scope) { item ->
+        app.widgets.attach(player)
+        val controls = NotificationControls(this, player, app.repository, scope, app.widgets::onFavorite) { item ->
             TrackMediaItem.song(item) ?: item.localConfiguration?.uri?.let(::songFromUri)
         }
         session = MediaLibrarySession.Builder(this, player, controls.wrap(requireNotNull(archive).callback))
@@ -386,6 +387,7 @@ class LiltPlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         cancelPrefetch()
+        (application as LiltApplication).widgets.detach()
         archive?.close()
         session?.let {
             it.player.release()

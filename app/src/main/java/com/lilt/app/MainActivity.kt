@@ -1,5 +1,6 @@
 package com.lilt.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handleWidgetIntent(intent)
         if (BuildConfig.DEBUG && intent.getBooleanExtra("design_preview", false)) {
             model.enablePreview()
             when (intent.getStringExtra("preview_screen")) {
@@ -62,5 +64,25 @@ class MainActivity : ComponentActivity() {
             }
             LiltTheme(state.theme) { LiltApp(model) }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleWidgetIntent(intent)
+    }
+
+    private fun handleWidgetIntent(intent: Intent) {
+        when (intent.action) {
+            OPEN_PLAYER -> model.showPlayer(true)
+            OPEN_LOGIN -> if (model.profile.value == null) {
+                model.showPlayer(false)
+                model.navigate(Destination.Login)
+            } else model.showPlayer(true)
+        }
+    }
+
+    internal companion object {
+        const val OPEN_PLAYER = "com.lilt.app.widget.OPEN_PLAYER"
+        const val OPEN_LOGIN = "com.lilt.app.widget.OPEN_LOGIN"
     }
 }

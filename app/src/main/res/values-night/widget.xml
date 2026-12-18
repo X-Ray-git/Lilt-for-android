@@ -1,0 +1,9 @@
+<resources>
+    <color name="widget_surface">#18191B</color>
+    <color name="widget_ink">#EDEEF0</color>
+    <color name="widget_subtitle">#C2C5CA</color>
+    <color name="widget_heart">#FF949D</color>
+    <color name="widget_green">#3DD68C</color>
+    <color name="widget_track">#2AFFFFFF</color>
+    <color name="widget_ripple">#28FFFFFF</color>
+</resources>

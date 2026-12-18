@@ -120,32 +120,16 @@ class PlaybackConnection(context: Context) {
     fun pause() = command { pause() }
 
     fun toggle() = command {
-        when {
-            playbackState == Player.STATE_IDLE && mediaItemCount > 0 -> {
-                mutableState.value = mutableState.value.copy(error = null)
-                prepare()
-                play()
-            }
-            playbackState == Player.STATE_ENDED -> {
-                seekToDefaultPosition()
-                play()
-            }
-            playWhenReady -> pause()
-            mediaItemCount > 0 -> play()
-        }
+        if (playbackState == Player.STATE_IDLE && mediaItemCount > 0)
+            mutableState.value = mutableState.value.copy(error = null)
+        togglePlayback()
     }
 
     fun next() = command {
         if (hasNextMediaItem()) seekToNextMediaItem()
     }
 
-    fun previous() = command {
-        if (currentPosition > 3_000 || !hasPreviousMediaItem()) {
-            seekTo(0)
-        } else {
-            seekToPreviousMediaItem()
-        }
-    }
+    fun previous() = command { previousOrRestart() }
 
     fun seekTo(positionMs: Long) = command {
         val upper = duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
@@ -269,6 +253,22 @@ class PlaybackConnection(context: Context) {
         }
     }
 
+}
+
+/** Shared by the in-app controller and the home-screen widget, including a restored idle queue. */
+internal fun Player.togglePlayback() {
+    if (mediaItemCount == 0) return
+    when {
+        playbackState == Player.STATE_IDLE -> { prepare(); play() }
+        playbackState == Player.STATE_ENDED -> { seekToDefaultPosition(); play() }
+        playWhenReady -> pause()
+        else -> play()
+    }
+}
+
+internal fun Player.previousOrRestart() {
+    if (currentPosition > 3_000 || !hasPreviousMediaItem()) seekTo(0)
+    else seekToPreviousMediaItem()
 }
 
 internal fun playbackErrorMessage(error: PlaybackException): String {
