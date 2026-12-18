@@ -1,0 +1,7 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The ImageButton tint colors both the icon and this translucent disc. -->
+    <item android:state_pressed="true" android:color="#26FFFFFF" />
+    <item android:state_focused="true" android:color="#26FFFFFF" />
+    <item android:state_hovered="true" android:color="#18FFFFFF" />
+    <item android:color="@android:color/transparent" />
+</selector>

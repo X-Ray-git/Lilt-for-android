@@ -20,7 +20,7 @@
     <color name="widget_heart">#CA244D</color>
     <color name="widget_green">#218358</color>
     <color name="widget_track">#241C2024</color>
-    <color name="widget_ripple">#201C2024</color>
+    <dimen name="widget_button_diameter">38dp</dimen>
 
     <style name="WidgetCard">
         <item name="android:layout_width">match_parent</item>
@@ -39,20 +39,15 @@
     </style>
 
     <style name="WidgetButton">
-        <item name="android:layout_width">44dp</item>
-        <item name="android:layout_height">match_parent</item>
-        <item name="android:scaleType">centerInside</item>
-        <item name="android:tint">@color/widget_ink</item>
-        <item name="android:background">@drawable/widget_button</item>
-    </style>
-
-    <style name="WidgetTransport" parent="WidgetButton">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>
-    </style>
-
-    <style name="WidgetHeart" parent="WidgetButton">
-        <item name="android:src">@drawable/ic_heart</item>
+        <item name="android:layout_height">match_parent</item>
+        <!-- Keep the whole cell tappable. Its square drawable scales uniformly inside it. -->
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:tint">@color/widget_ink</item>
+        <item name="android:background">@null</item>
+        <item name="android:stateListAnimator">@animator/widget_press</item>
     </style>
 
     <style name="WidgetProgress" parent="@android:style/Widget.ProgressBar.Horizontal">

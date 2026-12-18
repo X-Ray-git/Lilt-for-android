@@ -60,9 +60,6 @@ internal fun widgetViews(context: Context, state: WidgetState, art: WidgetArt?):
         setTextViewText(R.id.widget_artist, track?.artist ?: context.getString(R.string.widget_empty))
         setViewVisibility(R.id.widget_controls, if (track != null) View.VISIBLE else View.GONE)
         setViewVisibility(R.id.widget_heart, if (heart != null) View.VISIBLE else View.GONE)
-        if (resource == R.layout.widget_small) {
-            setViewVisibility(R.id.widget_actions, if (track != null) View.VISIBLE else View.GONE)
-        }
         if (resource != R.layout.widget_compact) {
             setViewVisibility(R.id.widget_progress, if (track != null) View.VISIBLE else View.GONE)
             setProgressBar(R.id.widget_progress, 1000, state.progress, false)
@@ -73,7 +70,7 @@ internal fun widgetViews(context: Context, state: WidgetState, art: WidgetArt?):
         setOnClickPendingIntent(R.id.widget_toggle, toggle)
         setOnClickPendingIntent(R.id.widget_next, next)
         val liked = state.heart == Heart.Unlike
-        setImageViewResource(R.id.widget_heart, if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
+        setImageViewResource(R.id.widget_heart, if (liked) R.drawable.widget_heart_filled else R.drawable.widget_heart)
         setColor(R.id.widget_heart, "setColorFilter", if (liked) R.color.widget_heart else R.color.widget_ink)
         setContentDescription(R.id.widget_heart, context.getString(when (state.heart) {
             Heart.Login -> R.string.widget_login
@@ -93,8 +90,8 @@ internal fun widgetViews(context: Context, state: WidgetState, art: WidgetArt?):
         setViewVisibility(R.id.widget_info, if (showInfo || track == null) View.VISIBLE else View.GONE)
         setTextViewTextSize(R.id.widget_title, COMPLEX_UNIT_SP, 14f)
         setTextViewTextSize(R.id.widget_artist, COMPLEX_UNIT_SP, 12f)
-        setViewLayoutWidth(R.id.widget_controls, buttonWidth * 3, COMPLEX_UNIT_DIP)
-        setViewLayoutWidth(R.id.widget_heart, buttonWidth, COMPLEX_UNIT_DIP)
+        val buttonCount = if (heart == null) 3 else 4
+        setViewLayoutWidth(R.id.widget_controls, buttonWidth * buttonCount, COMPLEX_UNIT_DIP)
         coverSize(if (showInfo) 40f else 32f)
     }
 

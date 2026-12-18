@@ -20,21 +20,10 @@
             android:layout_weight="1"
             android:layout_marginStart="12dp"
             android:orientation="vertical">
-            <LinearLayout
+            <include layout="@layout/widget_info"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="44dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="0dp">
-                <include layout="@layout/widget_info" />
-                <ImageButton
-                    android:id="@+id/widget_heart"
-                    android:contentDescription="@string/widget_like"
-                    style="@style/WidgetHeart"
-                    android:layout_height="44dp" />
-            </LinearLayout>
+                android:layout_marginHorizontal="6dp" />
             <include layout="@layout/widget_controls" />
         </LinearLayout>
     </LinearLayout>

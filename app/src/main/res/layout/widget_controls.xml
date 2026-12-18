@@ -2,21 +2,28 @@
     android:id="@+id/widget_controls"
     android:layout_width="match_parent"
     android:layout_height="48dp"
+    android:baselineAligned="false"
     android:orientation="horizontal">
     <ImageButton
         android:id="@+id/widget_previous"
-        style="@style/WidgetTransport"
+        style="@style/WidgetButton"
         android:contentDescription="@string/widget_previous"
-        android:scaleX="-1"
+        android:rotation="180"
         android:src="@drawable/widget_skip" />
     <ImageButton
         android:id="@+id/widget_toggle"
-        style="@style/WidgetTransport"
+        style="@style/WidgetButton"
         android:contentDescription="@string/widget_play"
+        android:tint="@null"
         android:src="@drawable/widget_play" />
     <ImageButton
         android:id="@+id/widget_next"
-        style="@style/WidgetTransport"
+        style="@style/WidgetButton"
         android:contentDescription="@string/widget_next"
         android:src="@drawable/widget_skip" />
+    <ImageButton
+        android:id="@+id/widget_heart"
+        style="@style/WidgetButton"
+        android:contentDescription="@string/widget_like"
+        android:src="@drawable/widget_heart" />
 </LinearLayout>
