@@ -234,6 +234,11 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
         SettingsSection("歌词") {
             SettingsToggleRow(Glyph.Lyrics, "逐字歌词", state.wordLyrics, "有 QQ 逐字歌词时，按字点亮", vm::setWordLyrics)
         }
+        SettingsSection("桌面小组件") {
+            SettingsChoiceRow(Glyph.Home, "点击行为", WidgetTapAction.entries.map { it.name to it.label }, state.widgetTapAction.name) {
+                vm.setWidgetTapAction(WidgetTapAction.valueOf(it))
+            }
+        }
         SettingsSection("存储与外观") {
             SettingsChoiceRow(Glyph.Storage, "缓存上限", CacheLimits, state.cacheLimitMb.toString()) { vm.setCacheLimit(it.toLong()) }
             RowDivider()

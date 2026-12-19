@@ -18,6 +18,38 @@ import org.junit.runner.RunWith
 class LauncherResumeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun existingWidgetIntentFollowsTheLatestTapSetting() {
+        val activity = compose.activity
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val tap = Intent(activity, MainActivity::class.java).setAction(MainActivity.OPEN_PLAYER)
+        compose.runOnUiThread {
+            val vm = ViewModelProvider(activity)[LiltViewModel::class.java]
+            val original = vm.state.value.widgetTapAction
+            try {
+                vm.navigate(Destination.Library)
+                vm.navigate(Destination.Settings)
+                vm.showPlayer(false)
+                vm.setWidgetTapAction(WidgetTapAction.App)
+                val settings = vm.state.value
+                instrumentation.callActivityOnNewIntent(activity, tap)
+                assertEquals(settings, vm.state.value)
+
+                vm.setWidgetTapAction(WidgetTapAction.Player)
+                instrumentation.callActivityOnNewIntent(activity, Intent(Intent.ACTION_MAIN))
+                assertEquals(false, vm.state.value.playerOpen)
+                instrumentation.callActivityOnNewIntent(activity, tap)
+                assertTrue(vm.state.value.playerOpen)
+                vm.setWidgetTapAction(WidgetTapAction.App)
+                instrumentation.callActivityOnNewIntent(activity, tap)
+                assertTrue(vm.state.value.playerOpen)
+                vm.back()
+                assertEquals(Destination.Settings, vm.state.value.destination)
+            } finally {
+                vm.setWidgetTapAction(original)
+            }
+        }
+    }
+
     @Test fun launcherReusesPlayerActivityAndKeepsEachPanel() {
         val activity = compose.activity
         val app = activity.application

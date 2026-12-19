@@ -1,9 +1,9 @@
 <resources>
     <string name="widget_name">Lilt 播放器</string>
     <string name="widget_brand" translatable="false">Lilt</string>
-    <string name="widget_description">查看当前歌曲、控制播放和收藏，轻点封面打开播放器</string>
+    <string name="widget_description">查看当前歌曲、控制播放和收藏，可在设置中选择点击小组件时打开的页面</string>
     <string name="widget_empty">点击开始听歌</string>
-    <string name="widget_open">打开播放器</string>
+    <string name="widget_open">打开 Lilt</string>
     <string name="widget_previous">上一首</string>
     <string name="widget_next">下一首</string>
     <string name="widget_play">播放</string>

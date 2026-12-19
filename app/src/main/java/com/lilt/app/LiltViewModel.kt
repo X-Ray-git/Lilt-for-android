@@ -27,6 +27,13 @@ enum class CollectionLayout { List, Covers, Compact }
 enum class Destination { Home, Search, Library, Settings, Login, Playlist, Playlists, Albums, Purchased, Local, Square }
 enum class PlayerPanel { Artwork, Lyrics, Queue }
 enum class PurchasedTab(val label: String) { Albums("专辑"), Songs("单曲") }
+enum class WidgetTapAction(val label: String) {
+    App("打开应用"), Player("进入歌曲");
+
+    companion object {
+        fun fromPreference(value: String?) = entries.firstOrNull { it.name == value } ?: Player
+    }
+}
 
 data class UpdateState(
     val info: UpdateInfo? = null,
@@ -79,6 +86,7 @@ data class AppState(
     val libraryError: String? = null,
     val playerOpen: Boolean = false,
     val playerPanel: PlayerPanel = PlayerPanel.Artwork,
+    val widgetTapAction: WidgetTapAction = WidgetTapAction.Player,
     val lyrics: Lyrics = Lyrics(),
     val lyricsLoading: Boolean = false,
     val lyricsError: String? = null,
@@ -153,6 +161,7 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
         downloadQuality = preferences.getString("download_quality", "hq") ?: "hq",
         cacheLimitMb = preferences.getLong("cache_limit_mb", 2048),
         playerPanel = PlayerPanel.entries.firstOrNull { it.name == preferences.getString("player_panel", "") } ?: PlayerPanel.Artwork,
+        widgetTapAction = WidgetTapAction.fromPreference(preferences.getString("widget_tap_action", null)),
         recent = readSongs("recent"), local = readSongs("local"),
         searchHistory = readStrings("search_history"),
     ))
@@ -432,6 +441,10 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
     fun setPlayerPanel(panel: PlayerPanel) {
         preferences.edit().putString("player_panel", panel.name).apply()
         mutable.update { it.copy(playerPanel = panel) }
+    }
+    fun setWidgetTapAction(action: WidgetTapAction) {
+        preferences.edit().putString("widget_tap_action", action.name).apply()
+        mutable.update { it.copy(widgetTapAction = action) }
     }
     fun setTheme(mode: ThemeMode) {
         preferences.edit().putString("theme", mode.name).apply()

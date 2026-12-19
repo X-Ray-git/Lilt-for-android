@@ -73,7 +73,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleWidgetIntent(intent: Intent) {
         when (intent.action) {
-            OPEN_PLAYER -> model.showPlayer(true)
+            // Resolve on tap so existing widgets respect a new preference without a redraw.
+            OPEN_PLAYER -> if (model.state.value.widgetTapAction == WidgetTapAction.Player) model.showPlayer(true)
             OPEN_LOGIN -> if (model.profile.value == null) {
                 model.showPlayer(false)
                 model.navigate(Destination.Login)

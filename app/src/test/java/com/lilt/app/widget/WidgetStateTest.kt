@@ -1,5 +1,6 @@
 package com.lilt.app.widget
 
+import com.lilt.app.WidgetTapAction
 import com.lilt.app.data.Song
 import com.lilt.app.playback.QueueArchive
 import com.lilt.app.playback.QueueArchiveJson
@@ -13,6 +14,13 @@ class WidgetStateTest {
     private val song = Song("mid-10", 10, "雨夜", "Lilt", cover = "https://example.org/10", durationMs = 180_000)
     private val track = ResolvedTrack(song.mid, song.title, song.artist, artwork = song.cover,
         url = "lilt://song/mid-10?quality=hq", song = song)
+
+    @Test fun widgetTapDefaultsToPlayerAndRestoresBothChoices() {
+        assertEquals(WidgetTapAction.Player, WidgetTapAction.fromPreference(null))
+        assertEquals(WidgetTapAction.Player, WidgetTapAction.fromPreference("unknown"))
+        assertEquals(WidgetTapAction.App, WidgetTapAction.fromPreference("App"))
+        assertEquals(WidgetTapAction.Player, WidgetTapAction.fromPreference("Player"))
+    }
 
     @Test fun clearingQueueRemovesStalePlaybackAndHeart() {
         assertEquals(WidgetState(), WidgetState.from(null, true, 1_000, 2_000, true, true))
