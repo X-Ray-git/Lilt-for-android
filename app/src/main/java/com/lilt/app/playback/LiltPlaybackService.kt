@@ -138,7 +138,7 @@ class LiltPlaybackService : MediaLibraryService() {
         scope.launch {
             app.audioCache.generation.collectLatest { cancelPrefetch() }
         }
-        archive = ServicePlaybackArchive(this, player, scope).also { it.restoreIfEmpty() }
+        archive = ServicePlaybackArchive(this, player, scope, exo).also { it.restoreIfEmpty() }
         val launchIntent = Intent().setClassName(packageName, "com.lilt.app.MainActivity")
             .setAction(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
@@ -153,7 +153,8 @@ class LiltPlaybackService : MediaLibraryService() {
         val controls = NotificationControls(this, player, app.repository, scope, app.widgets::onFavorite) { item ->
             TrackMediaItem.song(item) ?: item.localConfiguration?.uri?.let(::songFromUri)
         }
-        session = MediaLibrarySession.Builder(this, player, controls.wrap(requireNotNull(archive).callback))
+        val callback = QueueCommands(exo, controls.wrap(requireNotNull(archive).callback))
+        session = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(activity)
             .setMediaButtonPreferences(controls.buttons())
             .build()
@@ -186,15 +187,7 @@ class LiltPlaybackService : MediaLibraryService() {
         val current = exo.currentMediaItem ?: return
         if (canPlay(current)) return
         // Traverse the actual shuffle order without repeat, then wrap once. Repeat-one cannot loop.
-        val timeline = exo.currentTimeline
-        val order = buildList {
-            var index = timeline.getFirstWindowIndex(exo.shuffleModeEnabled)
-            while (index != C.INDEX_UNSET && size < exo.mediaItemCount) {
-                add(index)
-                index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, exo.shuffleModeEnabled)
-            }
-        }.ifEmpty { (0 until exo.mediaItemCount).toList() }
-        val next = nextPlayableIndex(order, exo.currentMediaItemIndex) { canPlay(exo.getMediaItemAt(it)) }
+        val next = nextPlayableIndex(exo.playbackOrder(), exo.currentMediaItemIndex) { canPlay(exo.getMediaItemAt(it)) }
         if (next == null) { exo.pause(); exo.stop() }
         else { exo.seekToDefaultPosition(next); exo.prepare() }
     }
@@ -299,6 +292,39 @@ class LiltPlaybackService : MediaLibraryService() {
         override fun removeListener(listener: Player.Listener) { super.removeListener(listener); listeners -= listener }
         override fun getPlayWhenReady() = !fadingOut && super.getPlayWhenReady()
         override fun isPlaying() = !fadingOut && super.isPlaying()
+
+        override fun setShuffleModeEnabled(enabled: Boolean) {
+            if (enabled == shuffleModeEnabled) return
+            super.setShuffleModeEnabled(enabled)
+            if (enabled) startShuffle()
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) {
+            super.setMediaItems(mediaItems, startIndex, startPositionMs)
+            if (shuffleModeEnabled) startShuffle()
+        }
+
+        private fun startShuffle() {
+            val order = playbackOrder()
+            if (order.firstOrNull() != currentMediaItemIndex && order.isNotEmpty()) {
+                exo.applyShuffleOrder(startAtCurrent(order, currentMediaItemIndex))
+            }
+        }
+
+        // Media3 normally inserts new tracks at random slots. An indexed insert is
+        // "play next" in Lilt, while personal FM appends to the end of this pass.
+        override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
+            val order = if (shuffleModeEnabled) playbackOrder() else null
+            val after = currentMediaItemIndex
+            super.addMediaItems(index, mediaItems)
+            if (order != null) exo.applyShuffleOrder(insertShuffled(order, index, mediaItems.size, after))
+        }
+
+        override fun addMediaItems(mediaItems: List<MediaItem>) {
+            val order = if (shuffleModeEnabled) playbackOrder() else null
+            super.addMediaItems(mediaItems)
+            if (order != null) exo.applyShuffleOrder(insertShuffled(order, order.size, mediaItems.size))
+        }
 
         override fun play() {
             if (!fades() || exo.isPlaying) { cancelRamp(); fade = 1f; apply(); super.play(); return }

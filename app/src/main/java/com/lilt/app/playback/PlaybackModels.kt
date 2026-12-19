@@ -1,5 +1,6 @@
 package com.lilt.app.playback
 
+import androidx.media3.common.Player
 import com.lilt.app.data.Song
 
 /** The stable playback address and complete catalog identity, never a signed stream URL. */
@@ -28,9 +29,17 @@ data class PlaybackSnapshot(
     /** SystemClock.elapsedRealtime() when [positionMs] was read, so a view can advance it smoothly. */
     val sampledAtMs: Long = 0,
     val source: String = "",
+    /** Stable per occurrence, including multiple copies of the same song. */
+    val queueKeys: List<String> = emptyList(),
+    /** Positions in [tracks] in next-button order, wrapping at most once. */
+    val upcomingIndices: List<Int> = emptyList(),
 ) {
     val current: ResolvedTrack?
         get() = tracks.getOrNull(currentIndex)
+
+    val needsRadioTracks: Boolean
+        get() = isPlaying && current != null && repeatMode == Player.REPEAT_MODE_OFF &&
+            upcomingIndices.size <= 1
 
     /** The position now, extrapolated from the last sample while playing. */
     fun positionAt(elapsedRealtimeMs: Long): Long {

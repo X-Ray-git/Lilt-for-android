@@ -12,6 +12,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
 import com.lilt.app.data.*
 import com.lilt.app.playback.*
 import com.lilt.app.ui.theme.ThemeMode
@@ -274,12 +275,17 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
             player.collect { snapshot ->
                 val s = state.value
                 if (!s.online || !s.endless || s.preview || profile.value == null || radioJob?.isActive == true) return@collect
-                if (snapshot.tracks.isEmpty() || snapshot.currentIndex < snapshot.tracks.size - 2) return@collect
+                if (!snapshot.needsRadioTracks) return@collect
+                val account = repository.accountKey
                 radioJob = viewModelScope.launch {
                     try {
                         val queued = snapshot.tracks.map { it.id }.toSet()
                         val fresh = repository.radioTracks().filter { it.mid !in queued }
-                        if (fresh.isNotEmpty()) {
+                        val latest = player.value
+                        val settings = state.value
+                        if (fresh.isNotEmpty() && latest.needsRadioTracks && latest.queueKeys == snapshot.queueKeys &&
+                            settings.online && settings.endless && !settings.preview && profile.value != null &&
+                            repository.accountKey == account) {
                             songBook.putAll(fresh.associateBy { it.mid })
                             playback.append(fresh.map(::resolved))
                         }
@@ -713,14 +719,13 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
         if (state.value.preview) { notify("设计预览不播放示例音频"); showPlayer(true); return }
         songBook.putAll(songs.associateBy { it.mid })
         mutable.update { it.copy(queueSource = source) }
-        playback.setQueue(songs.map(::resolved), start, source)
-        playback.setShuffle(shuffle)
+        playback.setQueue(songs.map(::resolved), start, source, shuffle)
     }
     fun playNext(song: Song) {
         if (state.value.preview) { notify("设计预览不播放示例音频"); return }
         songBook[song.mid] = song
         playback.playNext(listOf(resolved(song)))
-        notify("将在下一首播放")
+        notify(if (player.value.repeatMode == Player.REPEAT_MODE_ONE) "单曲循环中，手动切到下一首时播放" else "将在下一首播放")
     }
     private fun defaultSource(): String = when (state.value.destination) {
         Destination.Playlist -> state.value.detail?.playlist?.let { p ->

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
 import com.lilt.app.*
 import com.lilt.app.data.Song
 import com.lilt.app.playback.PlaybackSnapshot
@@ -479,8 +480,14 @@ private fun QueueModes(state: AppState, player: PlaybackSnapshot, vm: LiltViewMo
 private fun QueueHeader(state: AppState, player: PlaybackSnapshot, vm: LiltViewModel, modifier: Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("接下来播放", fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
-            val upcoming = (player.tracks.size - player.currentIndex - 1).coerceAtLeast(0)
+            val upcoming = player.upcomingIndices.size
+            val heading = when {
+                player.repeatMode != Player.REPEAT_MODE_ONE || player.current == null -> "接下来播放"
+                upcoming == 0 -> "单曲循环中"
+                else -> "单曲循环中 · 手动切歌顺序"
+            }
+            Text(heading, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(state.queueSource.ifBlank { "$upcoming 首歌曲" }, fontSize = 13.sp, color = Color.White.copy(alpha = .55f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -494,11 +501,15 @@ private fun QueueHeader(state: AppState, player: PlaybackSnapshot, vm: LiltViewM
 @Composable
 private fun QueueContent(player: PlaybackSnapshot, vm: LiltViewModel, modifier: Modifier) {
     val availability by vm.state.collectAsStateWithLifecycle()
-    val start = player.currentIndex + 1
-    val upcoming = player.tracks.drop(start.coerceAtLeast(0))
+    val upcoming = player.upcomingIndices
     if (upcoming.isEmpty()) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(if (player.tracks.isEmpty()) "队列为空" else "这是最后一首", color = Soft, style = MaterialTheme.typography.bodyLarge)
+            val message = when {
+                player.tracks.isEmpty() -> "队列为空"
+                player.repeatMode != Player.REPEAT_MODE_OFF -> "将继续播放当前歌曲"
+                else -> "这是最后一首"
+            }
+            Text(message, color = Soft, style = MaterialTheme.typography.bodyLarge)
         }
         return
     }
@@ -510,21 +521,14 @@ private fun QueueContent(player: PlaybackSnapshot, vm: LiltViewModel, modifier: 
     val travel = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val rowHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 60.dp.toPx() }
-    // Keys follow the song, counting repeats, so rows keep their identity and glide when the queue changes around them.
-    val keys = remember(upcoming) {
-        val seen = mutableMapOf<String, Int>()
-        upcoming.map { track -> "${track.id}#${seen.merge(track.id, 1, Int::plus)}" }
-    }
     LazyColumn(modifier) {
-        itemsIndexed(upcoming, key = { index, _ -> keys[index] }) { index, track ->
+        itemsIndexed(upcoming, key = { _, slot -> player.queueKeys[slot] }) { index, slot ->
+            val track = player.tracks[slot]
             val playable = availability.online || vm.canPlay(track)
-            val queueIndex = start + index
-            val key = keys[index]
+            val key = player.queueKeys[slot]
             val isLifted = lifted == key
-            val removeAt by rememberUpdatedState(queueIndex)
             val currentIndex by rememberUpdatedState(index)
             val lastIndex by rememberUpdatedState(upcoming.lastIndex)
-            val queueStart by rememberUpdatedState(start)
             val lift by animateFloatAsState(if (isLifted) 1f else 0f, tween(180), label = "queueLift")
             val dismiss = rememberSwipeToDismissBoxState()
             // 1 while present; a dismissed row folds away before the song leaves the queue, so the rows below follow it up.
@@ -533,7 +537,7 @@ private fun QueueContent(player: PlaybackSnapshot, vm: LiltViewModel, modifier: 
             LaunchedEffect(removing) {
                 if (!removing) return@LaunchedEffect
                 presence.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
-                vm.playback.remove(removeAt)
+                vm.playback.remove(key)
             }
             // Removal waits for the release, so pulling the row back before lifting the finger keeps the song.
             SwipeToDismissBox(dismiss, enableDismissFromStartToEnd = false, gesturesEnabled = !removing,
@@ -566,7 +570,7 @@ private fun QueueContent(player: PlaybackSnapshot, vm: LiltViewModel, modifier: 
                 Row(Modifier.fillMaxWidth().height(60.dp)
                     .graphicsLayer { scaleX = 1f + .03f * lift; scaleY = scaleX }
                     .background(Color.White.copy(alpha = .14f * lift), RoundedCornerShape(12.dp))
-                    .clip(RoundedCornerShape(10.dp)).quietClickable(enabled = playable) { vm.playback.playAt(queueIndex) },
+                    .clip(RoundedCornerShape(10.dp)).quietClickable(enabled = playable) { vm.playback.playAt(key) },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Artwork(track.artwork, Modifier.size(44.dp).graphicsLayer { alpha = if (playable) 1f else .4f }, 6.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -585,10 +589,10 @@ private fun QueueContent(player: PlaybackSnapshot, vm: LiltViewModel, modifier: 
                             },
                             onDrag = { change, amount ->
                                 change.consume()
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) { travel.snapTo(travel.value + amount.y) }
-                                val hover = (liftedFrom + ((travel.value + amount.y) / rowHeight).roundToInt()).coerceIn(0, lastIndex)
-                                // Moves queue in order on the player, so each one starts from where the last one left the song.
-                                if (hover != liftedAt) { vm.playback.move(queueStart + liftedAt, queueStart + hover); liftedAt = hover }
+                                val distance = travel.value + amount.y
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) { travel.snapTo(distance) }
+                                val hover = (liftedFrom + (distance / rowHeight).roundToInt()).coerceIn(0, lastIndex)
+                                if (hover != liftedAt) { vm.playback.move(key, hover); liftedAt = hover }
                             },
                             onDragEnd = { settle(liftedAt) },
                             onDragCancel = { settle(liftedAt) })

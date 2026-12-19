@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -27,7 +28,12 @@ import java.io.File
 
 /** Service-owned persistence continues when the Activity and its controller are gone. */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class ServicePlaybackArchive(context: Context, private val player: Player, serviceScope: CoroutineScope) {
+internal class ServicePlaybackArchive(
+    context: Context,
+    private val player: Player,
+    serviceScope: CoroutineScope,
+    private val exo: ExoPlayer? = player as? ExoPlayer,
+) {
     private val store = archiveFile(context)
     private val writerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pending = Channel<QueueArchive>(Channel.CONFLATED)
@@ -53,6 +59,8 @@ internal class ServicePlaybackArchive(context: Context, private val player: Play
             if (archive != null && archive.tracks.isNotEmpty()) {
                 player.setMediaItems(archive.tracks.map { TrackMediaItem.toMediaItem(it, archive.source) }, archive.index, archive.positionMs)
                 player.shuffleModeEnabled = archive.shuffle
+                // Enabling shuffle can generate a new order. Restore the saved edits afterwards.
+                if (archive.shuffleOrder.isNotEmpty()) exo?.applyShuffleOrder(archive.shuffleOrder)
                 player.repeatMode = archive.repeatMode
                 player.playWhenReady = false
                 // Do not prepare: reopening the app must neither play nor start an offline load.
@@ -66,6 +74,7 @@ internal class ServicePlaybackArchive(context: Context, private val player: Play
         (0 until player.mediaItemCount).map { TrackMediaItem.fromMediaItem(player.getMediaItemAt(it)) },
         player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode,
         player.currentMediaItem?.let(TrackMediaItem::source).orEmpty(),
+        shuffleOrder = if (player.shuffleModeEnabled) player.playbackOrder() else emptyList(),
     ).normalized()
 
     private fun save() {

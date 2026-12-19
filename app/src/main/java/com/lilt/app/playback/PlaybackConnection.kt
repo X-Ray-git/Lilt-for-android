@@ -93,11 +93,12 @@ class PlaybackConnection(context: Context) {
         }
     }
 
-    fun setQueue(tracks: List<ResolvedTrack>, index: Int = 0, source: String = "") = command {
+    fun setQueue(tracks: List<ResolvedTrack>, index: Int = 0, source: String = "", shuffle: Boolean = false) = command {
         if (tracks.isEmpty()) return@command
         require(tracks.all { it.url.isNotBlank() }) { "A resolved playback URL is required" }
         mutableState.value = mutableState.value.copy(error = null)
         setMediaItems(tracks.map { TrackMediaItem.toMediaItem(it, source) }, index.coerceIn(tracks.indices), 0L)
+        shuffleModeEnabled = shuffle
         prepare()
         play()
     }
@@ -106,8 +107,14 @@ class PlaybackConnection(context: Context) {
     fun playNext(tracks: List<ResolvedTrack>) = command {
         if (tracks.isEmpty()) return@command
         val source = currentMediaItem?.let(TrackMediaItem::source).orEmpty()
-        if (mediaItemCount == 0) { setMediaItems(tracks.map { TrackMediaItem.toMediaItem(it, source) }); prepare(); play(); return@command }
-        addMediaItems(currentMediaItemIndex + 1, tracks.map { TrackMediaItem.toMediaItem(it, source) })
+        val items = tracks.map { TrackMediaItem.toMediaItem(it, source) }
+        if (mediaItemCount == 0) {
+            setMediaItems(items, 0, 0L)
+            prepare()
+            play()
+        } else {
+            addMediaItems(currentMediaItemIndex + 1, items)
+        }
     }
 
     fun append(tracks: List<ResolvedTrack>) = command {
@@ -136,22 +143,22 @@ class PlaybackConnection(context: Context) {
         seekTo(positionMs.coerceIn(0, upper))
     }
 
-    fun playAt(index: Int) = command {
-        if (index !in 0 until mediaItemCount) return@command
+    fun playAt(key: String) = command {
         mutableState.value = mutableState.value.copy(error = null)
-        seekToDefaultPosition(index)
-        if (playbackState == Player.STATE_IDLE) prepare()
-        play()
+        QueueCommands.send(this, QueueCommands.PLAY, key)
+    }
+
+    fun remove(key: String) = command {
+        QueueCommands.send(this, QueueCommands.REMOVE, key)
+    }
+
+    fun move(key: String, toUpcomingIndex: Int) = command {
+        QueueCommands.send(this, QueueCommands.MOVE, key, toUpcomingIndex)
     }
 
     fun remove(index: Int) = command {
         if (index !in 0 until mediaItemCount) return@command
         removeMediaItem(index)
-    }
-
-    fun move(from: Int, to: Int) = command {
-        if (from !in 0 until mediaItemCount || to !in 0 until mediaItemCount) return@command
-        moveMediaItem(from, to)
     }
 
     /** Keep the current track and its playback position, removing everything else. */
@@ -209,8 +216,11 @@ class PlaybackConnection(context: Context) {
 
     private fun publish() {
         val player = controller ?: return
+        val keys = ArrayList<String>(player.mediaItemCount)
         val tracks = (0 until player.mediaItemCount).map { index ->
-            TrackMediaItem.fromMediaItem(player.getMediaItemAt(index))
+            val item = player.getMediaItemAt(index)
+            keys.add(TrackMediaItem.queueKey(item, index))
+            TrackMediaItem.fromMediaItem(item)
         }
         val failure = player.playerError?.let(::playbackErrorMessage)
         mutableState.value = PlaybackSnapshot(
@@ -227,6 +237,8 @@ class PlaybackConnection(context: Context) {
             error = failure ?: mutableState.value.error,
             sampledAtMs = android.os.SystemClock.elapsedRealtime(),
             source = player.currentMediaItem?.let(TrackMediaItem::source).orEmpty(),
+            queueKeys = keys,
+            upcomingIndices = upcomingIndices(player.playbackOrder(), player.currentMediaItemIndex, player.repeatMode),
         )
     }
 

@@ -21,6 +21,52 @@ import java.nio.ByteOrder
 
 @RunWith(AndroidJUnit4::class)
 class PlaybackJourneyTest {
+    @Test fun editedShuffleMatchesTheNextButtonEvenWithDuplicateSongs() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<LiltApplication>()
+        val activity = ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java))
+        val audio = File(context.cacheDir, "shuffle-test.wav").apply { writeBytes(silence()) }
+        val connection = PlaybackConnection(context)
+        try {
+            connection.connect()
+            val tracks = (1..5).map { ResolvedTrack("shuffle-$it", "Track $it", "Local fixture", url = audio.toURI().toString()) }
+            connection.setQueue(tracks, index = 4, shuffle = true)
+            val started = withTimeout(15_000) { connection.state.first {
+                it.isPlaying && it.shuffle && it.current?.id == "shuffle-5" && it.upcomingIndices.size == 4
+            } }
+            connection.pause()
+            withTimeout(5_000) { connection.state.first { !it.isPlaying } }
+            val original = started.upcomingIndices.map { started.queueKeys[it] }
+            connection.move(original.last(), 0)
+            val moved = withTimeout(5_000) { connection.state.first {
+                it.upcomingIndices.map(it.queueKeys::get) == listOf(original.last()) + original.dropLast(1)
+            } }
+            assertEquals(started.queueKeys, moved.queueKeys)
+            connection.playNext(listOf(tracks.last()))
+            val inserted = withTimeout(5_000) { connection.state.first {
+                it.tracks.size == 6 && it.upcomingIndices.firstOrNull() == 5
+            } }
+            assertEquals(6, inserted.queueKeys.distinct().size)
+            connection.remove(original.first())
+            withTimeout(5_000) { connection.state.first {
+                it.upcomingIndices.map(it.queueKeys::get) ==
+                    listOf(inserted.queueKeys[5], original.last()) + original.subList(1, 3)
+            } }
+            for (expected in listOf(inserted.queueKeys[5], original.last())) {
+                connection.next()
+                withTimeout(5_000) { connection.state.first { it.queueKeys.getOrNull(it.currentIndex) == expected } }
+            }
+        } finally {
+            withContext(Dispatchers.Main) {
+                connection.clearUpcoming()
+                connection.remove(0)
+                connection.setShuffle(false)
+                connection.close()
+            }
+            activity.close()
+            audio.delete()
+        }
+    }
+
     // The service must preserve the current track when reordering or clearing its real Media3 queue.
     @Test fun queueControlsOperateOnTheBackgroundPlayer() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<LiltApplication>()
@@ -39,7 +85,7 @@ class PlaybackJourneyTest {
             withTimeout(5000) { connection.state.first { it.positionMs >= 4900 } }
             connection.toggle()
             withTimeout(5000) { connection.state.first { !it.isPlaying } }
-            connection.move(2, 1)
+            connection.move(started.queueKeys[2], 0)
             val moved = withTimeout(5000) { connection.state.first { it.tracks.map { t -> t.id } == listOf("test-1", "test-3", "test-2") } }
             assertEquals("test-1", moved.current?.id)
             connection.next()

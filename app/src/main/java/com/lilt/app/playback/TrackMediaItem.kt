@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import com.lilt.app.data.ModelJson
 import com.lilt.app.data.Song
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 /** Catalog identity travels through the session, including after an Activity reconnects. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -15,6 +16,8 @@ internal object TrackMediaItem {
     private const val SONG = "com.lilt.song"
     private const val SOURCE = "com.lilt.queueSource"
     private const val ADDRESS = "com.lilt.playbackAddress"
+    private const val QUEUE_KEY = "com.lilt.queueKey"
+    private val nextKey = AtomicLong()
 
     fun toMediaItem(track: ResolvedTrack, source: String = ""): MediaItem = MediaItem.Builder()
         .setMediaId(track.id)
@@ -27,6 +30,7 @@ internal object TrackMediaItem {
             .setIsPlayable(true)
             .apply { if (track.artwork.isNotBlank()) setArtworkUri(Uri.parse(track.artwork)) }
             .setExtras(Bundle().apply {
+                putString(QUEUE_KEY, nextKey.incrementAndGet().toString())
                 track.song?.let { putString(SONG, ModelJson.encodeSong(it).toString()) }
                 putString(SOURCE, source)
                 // MediaController may omit localConfiguration. This is a stable lilt/local URI.
@@ -40,6 +44,9 @@ internal object TrackMediaItem {
     }
 
     fun source(item: MediaItem): String = item.mediaMetadata.extras?.getString(SOURCE).orEmpty()
+
+    fun queueKey(item: MediaItem, index: Int): String =
+        item.mediaMetadata.extras?.getString(QUEUE_KEY) ?: "${item.mediaId}#$index"
 
     fun fromMediaItem(item: MediaItem): ResolvedTrack {
         val metadata = item.mediaMetadata
