@@ -102,7 +102,8 @@ fun LiltApp(vm: LiltViewModel) {
         // Black shows only around the receding page while the player slides over it.
         BoxWithConstraints(Modifier.fillMaxSize().background(Radix.Black)) {
             val expanded = maxWidth >= 700.dp
-            val standalone = state.destination == Destination.Settings || state.destination == Destination.Login
+            val standalone = state.destination == Destination.Settings || state.destination == Destination.Diagnostics ||
+                state.destination == Destination.Login
             val showMini = player.current != null || state.preview
             Row(Modifier.fillMaxSize().recedeBehindPlayer(playerPosition).background(MaterialTheme.colorScheme.background)) {
                 if (expanded && !standalone) {
@@ -156,6 +157,7 @@ fun LiltApp(vm: LiltViewModel) {
                                     Destination.Search -> SearchScreen(state, vm, bottomPadding, onMore)
                                     Destination.Library -> LibraryScreen(state, profile, vm, bottomPadding)
                                     Destination.Settings -> SettingsScreen(state, profile, vm)
+                                    Destination.Diagnostics -> DiagnosticsScreen(vm)
                                     Destination.Login -> LoginScreen(state, vm)
                                     Destination.Playlist -> PlaylistScreen(state, vm, bottomPadding, onMore)
                                     Destination.Playlists -> PlaylistCollectionScreen(state, vm, bottomPadding)
@@ -164,7 +166,7 @@ fun LiltApp(vm: LiltViewModel) {
                                     Destination.Local -> LocalScreen(state, vm, bottomPadding, onMore)
                                     Destination.Square -> SquareScreen(state, vm, bottomPadding)
                                 } }
-                                if (destination in TopLevel) {
+                                if (destination in TopLevel || destination == Destination.Settings) {
                                     tabStates.SaveableStateProvider(destination.name) { page() }
                                 } else page()
                             }

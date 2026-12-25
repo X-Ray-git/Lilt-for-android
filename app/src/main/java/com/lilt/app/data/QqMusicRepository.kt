@@ -3,21 +3,23 @@ package com.lilt.app.data
 import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Cookie
@@ -48,14 +50,30 @@ import kotlin.math.abs
 data class LikeChange(val account: String, val statuses: Map<String, Boolean>, val toggled: Boolean)
 
 /** QQ Music's own protocol; all account credentials stay inside this app. */
-class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkMonitor(context)) {
+class QqMusicRepository(
+    context: Context,
+    val network: NetworkMonitor = NetworkMonitor(context),
+    private val diagnostics: DiagnosticLog = DiagnosticLog(context.applicationContext),
+) {
     private val store = MusicSessionStore(context.applicationContext)
     val metadataCache = MetadataCache(java.io.File(context.noBackupFilesDir, "metadata"))
     private val cacheLock = Any()
     private val dailyMutex = Mutex()
-    private val savedSession = store.read()
-    // Expired credentials are retained while their refresh material can renew them.
-    @Volatile private var session: MusicSession? = savedSession?.takeIf { it.valid || it.canRefresh }
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessions = SessionRenewal(
+        initial = runCatching { store.read() }.onFailure { diagnostics.record(DiagnosticEvent.SESSION_READ_FAILED) }.getOrNull(),
+        scope = sessionScope,
+        lock = cacheLock,
+        save = store::write,
+        forget = { previous ->
+            store.clear()
+            metadataCache.clear("${previous.loginType}:${previous.musicId}")
+        },
+        register = ::bootstrapDevice,
+        exchange = ::refreshSession,
+        record = diagnostics::record,
+    )
+    private val session: MusicSession? get() = sessions.current
     val accountKey: String get() = session?.let { "${it.loginType}:${it.musicId}" } ?: "guest"
     fun cachedHome(): HomeFeed? = metadataCache.home(accountKey)
     fun isHomeFresh(): Boolean = MetadataFreshness.homeIsFresh(metadataCache.homeUpdatedAt(accountKey), System.currentTimeMillis())
@@ -64,12 +82,13 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
     fun cachedDetail(id: String): PlaylistDetail? = metadataCache.detail(accountKey, id)
     fun cachedLiked(): Set<String> = metadataCache.liked(accountKey).filterValues { it }.keys
 
-    init {
-        if (savedSession != null && session == null) {
-            metadataCache.clear("${savedSession.loginType}:${savedSession.musicId}")
-            store.clear()
-        }
+    /** Only the process singleton schedules renewals. */
+    internal fun maintainSession() {
+        sessionScope.launch { network.online.collect(sessions::setOnline) }
     }
+
+    /** Android can suspend coroutine timers in deep sleep. Recheck the wall clock on resume. */
+    internal fun recheckSession() = sessions.setOnline(network.isOnline)
 
     /** Logout and cache writes share this lock, so an in-flight refresh cannot recreate a signed-out account's files. */
     private suspend fun cacheFor(account: String, block: MetadataCache.() -> Unit) = withContext(Dispatchers.IO) {
@@ -78,15 +97,12 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
             Unit
         }
     }
-    private val mutableProfile = MutableStateFlow(session?.profile)
-    val profile: StateFlow<Profile?> = mutableProfile.asStateFlow()
-    private val expiredEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val profile: StateFlow<Profile?> = sessions.profile
     /** Emits when the service refuses the saved login and a new scan is required. */
-    val sessionExpired: SharedFlow<String> = expiredEvents.asSharedFlow()
+    val sessionExpired: SharedFlow<String> = sessions.sessionExpired
     private val likeEvents = MutableSharedFlow<LikeChange>(extraBufferCapacity = 64)
     /** Every confirmed favorite state, so the app and the playback notification agree. */
     val likeChanges: SharedFlow<LikeChange> = likeEvents.asSharedFlow()
-    private val renewal = Mutex()
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -101,25 +117,15 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
     /** GetLoginUserInfo does not return the account ID; the credential's ID is kept. */
     suspend fun refreshProfile() {
         val signed = signedSession()
-        val info = try {
-            rpc("music.UserInfo.userInfoServer", "GetLoginUserInfo", json())
-        } catch (error: MusicApiException) {
-            // A refused credential without refresh material cannot recover.
-            if (error.loginRejected && !signed.canRefresh) expire(signed)
-            throw error
-        }.optJSONObject("info") ?: throw MusicApiException("QQ 音乐未返回账号资料")
-        val current = session?.takeIf { it.musicId == signed.musicId } ?: return
+        val info = rpc("music.UserInfo.userInfoServer", "GetLoginUserInfo", json())
+            .optJSONObject("info") ?: throw MusicApiException("QQ 音乐未返回账号资料")
+        val current = session?.takeIf { it.sameAccount(signed) } ?: return
         val updated = current.copy(
             name = info.text("nick", "nickname").ifBlank { current.name },
             avatar = info.text("headurl", "logo", "avatarUrl", "avatar").https().ifBlank { current.avatar },
         )
         if (updated == current) return
-        renewal.withLock {
-            if (session != current) return
-            withContext(Dispatchers.IO) { store.write(updated) }
-            session = updated
-            mutableProfile.value = updated.profile
-        }
+        withContext(Dispatchers.IO) { sessions.updateProfile(current, updated) }
     }
 
     suspend fun home(): HomeFeed {
@@ -442,13 +448,20 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
 
     /** A closed or replaced QR can no longer sign in, even if its exchange completes later. */
     private suspend fun finishQr(qr: LoginQr, credential: MusicSession): LoginPoll {
-        currentCoroutineContext().ensureActive()
-        renewal.withLock {
-            if (!qrLogins.containsKey(qr.id)) return LoginPoll(LoginState.EXPIRED, "登录已取消")
-            withContext(Dispatchers.IO) { store.write(credential) }
-            session = credential
-            mutableProfile.value = credential.profile
+        // Keep QQ's web authorization intact. Bind the same device used by subsequent
+        // app requests and renewal, without making device registration a login requirement.
+        val device = credential.device ?: withTimeoutOrNull(5_000) { optional { bootstrapDevice() }.getOrNull() }
+        val saved = withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            synchronized(cacheLock) {
+                context.ensureActive()
+                if (!qrLogins.containsKey(qr.id)) return@synchronized false
+                sessions.login(credential.copy(device = device))
+                if (device == null) diagnostics.record(DiagnosticEvent.DEVICE_SETUP_DEFERRED)
+                true
+            }
         }
+        if (!saved) return LoginPoll(LoginState.EXPIRED, "登录已取消")
         cancelQr(qr)
         return LoginPoll(LoginState.SUCCESS, "登录成功", credential.profile)
     }
@@ -523,10 +536,7 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
 
     fun logout() = synchronized(cacheLock) {
         qrLogins.keys.toList().forEach { cancelQr(LoginQr(it)) }
-        metadataCache.clear(accountKey)
-        session = null
-        mutableProfile.value = null
-        store.clear()
+        sessions.logout()
     }
 
     fun cancelQr(qr: LoginQr) {
@@ -925,45 +935,10 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
     private suspend fun signedSession(): MusicSession = activeSession() ?: throw MusicApiException("请先登录 QQ 音乐")
 
     /** The usable credential, renewing a locally expired musickey before an authenticated request. */
-    private suspend fun activeSession(): MusicSession? {
-        val s = session ?: return null
-        return when {
-            s.valid -> s
-            s.canRefresh -> renew(s)
-            else -> { expire(s); null }
-        }
-    }
-
-    /** Shares one renewal among concurrent requests; a renewal never signs back in after logout. */
-    private suspend fun renew(prior: MusicSession): MusicSession = renewal.withLock {
-        session.let { if (it != prior) return it ?: throw MusicApiException("请先登录 QQ 音乐") }
-        val refreshed = try {
-            refreshSession(prior)
-        } catch (error: MusicApiException) {
-            if (!error.loginRejected) throw error
-            expire(prior)
-            throw MusicApiException("登录已过期，请重新扫码登录", error.serviceCode, error, loginRejected = true)
-        }
-        if (session != prior) return session ?: throw MusicApiException("请先登录 QQ 音乐")
-        withContext(Dispatchers.IO) { store.write(refreshed) }
-        session = refreshed
-        mutableProfile.value = refreshed.profile
-        refreshed
-    }
-
-    private fun expire(prior: MusicSession) {
-        synchronized(cacheLock) {
-            if (session != prior) return
-            metadataCache.clear(accountKey)
-            session = null
-            mutableProfile.value = null
-            store.clear()
-            expiredEvents.tryEmit("登录已过期，请重新扫码登录")
-        }
-    }
+    private suspend fun activeSession(): MusicSession? = sessions.active()
 
     private suspend fun refreshSession(s: MusicSession): MusicSession {
-        val device = s.device ?: bootstrapDevice()
+        val device = requireNotNull(s.device)
         val parameters = json(
             "openid" to s.openId, "refresh_token" to s.refreshToken, "str_musicid" to s.musicId, "musickey" to s.musicKey,
             "unionid" to s.unionId, "refresh_key" to s.refreshKey, "loginMode" to 2,
@@ -1034,9 +1009,28 @@ class QqMusicRepository(context: Context, val network: NetworkMonitor = NetworkM
             rpcOnce(module, method, parameters, comm(s), s, userAgent, extraHeaders)
         } catch (error: MusicApiException) {
             if (s == null || !error.loginRejected) throw error
-            if (!s.canRefresh) { expire(s); throw error }
-            val renewed = renew(s)
-            rpcOnce(module, method, parameters, comm(renewed), renewed, userAgent, extraHeaders)
+            if (!s.canRefresh && s.valid && method != "GetLoginUserInfo") {
+                // No renewal available. A rejection by just one feature doesn't prove logout.
+                val confirmed = try {
+                    rpcOnce("music.UserInfo.userInfoServer", "GetLoginUserInfo", json(), s.comm(), s, USER_AGENT, emptyMap())
+                    false
+                } catch (check: MusicApiException) {
+                    if (!check.loginRejected) throw check
+                    true
+                }
+                if (!confirmed) {
+                    diagnostics.record(DiagnosticEvent.FEATURE_REJECTED, error.serviceCode)
+                    throw MusicApiException("该功能暂时无法使用，请稍后重试", error.serviceCode)
+                }
+            }
+            val renewed = sessions.rejected(s, error.serviceCode)
+            try {
+                rpcOnce(module, method, parameters, comm(renewed), renewed, userAgent, extraHeaders)
+            } catch (retry: MusicApiException) {
+                if (!retry.loginRejected) throw retry
+                diagnostics.record(DiagnosticEvent.FEATURE_REJECTED, retry.serviceCode)
+                throw MusicApiException("该功能暂时无法使用，请稍后重试", retry.serviceCode, retry)
+            }
         }
     }
 
@@ -1471,9 +1465,10 @@ private fun validStreamDomain(raw: String): Boolean {
 }
 private fun hash33(text: String, initial: Long): Long = text.fold(initial) { value, char -> (value * 33 + char.code) and 0x7fffffff }
 private fun checkStatus(body: JSONObject, item: JSONObject) {
-    if (!body.has("code") || !item.has("code")) throw MusicApiException("QQ 音乐未返回服务状态")
-    val code = body.optInt("code", -1).takeIf { it != 0 } ?: item.optInt("code", -1).takeIf { it != 0 } ?: item.optInt("subcode")
-    val rejected = body.optInt("code", -1) == 0 && code in listOf(1000, 104400, 104401)
+    val gateway = body.statusCode("code") ?: throw MusicApiException("QQ 音乐未返回服务状态")
+    val business = item.statusCode("code") ?: throw MusicApiException("QQ 音乐未返回服务状态")
+    val code = gateway.takeIf { it != 0 } ?: business.takeIf { it != 0 } ?: item.statusCode("subcode") ?: 0
+    val rejected = isLoginRejection(gateway, code)
     if (code != 0) throw MusicApiException(if (rejected) "登录已过期，请重新登录" else "QQ 音乐暂时无法处理请求（$code）", code, loginRejected = rejected)
 }
 private fun checkInnerStatus(data: JSONObject) {

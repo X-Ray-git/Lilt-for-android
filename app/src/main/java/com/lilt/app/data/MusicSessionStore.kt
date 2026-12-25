@@ -13,6 +13,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** Only these business responses have been treated as credential rejection by Lilt. */
+internal fun isLoginRejection(gateway: Int?, business: Int?): Boolean =
+    gateway == 0 && (business == 1000 || business == 104400 || business == 104401)
+
+// JSONObject.optInt truncates fractional numbers and wraps out-of-range values.
+internal fun JSONObject.statusCode(name: String): Int? = opt(name)?.toString()?.toIntOrNull()
+
 internal data class MusicSession(
     val musicId: String,
     val musicKey: String,
@@ -28,8 +35,12 @@ internal data class MusicSession(
     val refreshKey: String = "",
     val device: LoginDevice? = null,
 ) {
-    val valid: Boolean get() = identified &&
-        (createdAt <= 0 || expiresIn <= 0 || System.currentTimeMillis() / 1000 < createdAt + expiresIn)
+    val expiresAt: Long? get() = if (createdAt > 0 && expiresIn > 0 && expiresIn <= Long.MAX_VALUE - createdAt)
+        createdAt + expiresIn else null
+    val renewAt: Long? get() = expiresAt?.minus((expiresIn / 10).coerceAtMost(6 * 3600L))
+    fun validAt(now: Long): Boolean = identified && (expiresAt?.let { now < it } ?: true)
+    val valid: Boolean get() = validAt(System.currentTimeMillis() / 1000)
+    fun sameAccount(other: MusicSession) = musicId == other.musicId && loginType == other.loginType
     /** A musickey's expiry does not imply that its refresh material has expired too. */
     val canRefresh: Boolean get() = identified && (refreshKey.isNotBlank() || refreshToken.isNotBlank())
     private val identified: Boolean get() = musicId.toLongOrNull()?.let { it > 0 } == true && musicKey.isNotBlank() && loginType in 1..2
@@ -64,10 +75,12 @@ internal data class MusicSession(
         fun fromLoginResponse(body: JSONObject, expectedType: Int, key: String = "req"): MusicSession {
             val req = body.optJSONObject(key)
             if (!body.has("code") || req == null || !req.has("code")) throw MusicApiException("QQ 音乐未返回登录状态（L202）")
-            val gateway = body.optInt("code", -1)
-            val business = req.optInt("code", -1)
+            val gateway = body.statusCode("code")
+            val business = req.statusCode("code")
+            if (gateway == null || business == null) throw MusicApiException("QQ 音乐返回的登录状态无效（L202）")
             if (gateway != 0 || business != 0) {
-                throw MusicApiException("QQ 音乐拒绝登录（服务码 $gateway/$business）", business.takeIf { gateway == 0 } ?: gateway, loginRejected = true)
+                throw MusicApiException("QQ 音乐登录请求失败（服务码 $gateway/$business）", if (gateway == 0) business else gateway,
+                    loginRejected = isLoginRejection(gateway, business))
             }
             val data = req.optJSONObject("data") ?: throw MusicApiException("QQ 音乐未返回登录数据（L203）")
             val id = (if (expectedType == 1) data.text("str_musicid") else "").ifEmpty { data.opt("musicid")?.toString().orEmpty().trim() }
@@ -78,7 +91,7 @@ internal data class MusicSession(
             val session = MusicSession(id, musicKey, loginType, data.number("musickeyCreateTime"), data.number("keyExpiresIn"),
                 data.text("nick"), data.text("logo"), data.text("encryptUin"), data.text("openid"), data.text("refresh_token"),
                 data.text("unionid"), data.text("refresh_key"))
-            if (!session.valid) throw MusicApiException("QQ 音乐返回的登录凭据已过期，请重新扫码", loginRejected = true)
+            if (!session.valid) throw MusicApiException("QQ 音乐返回的凭据已过期，请稍后重试")
             return session
         }
     }
@@ -89,7 +102,7 @@ internal class MusicSessionStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "music-session.enc"))
     private val keyAlias = "${context.packageName}.music-session"
 
-    fun read(): MusicSession? = runCatching {
+    fun read(): MusicSession? {
         if (!file.baseFile.exists()) return null
         val buffer = ByteBuffer.wrap(file.readFully())
         val ivLength = buffer.get().toInt()
@@ -98,8 +111,8 @@ internal class MusicSessionStore(context: Context) {
         val encrypted = ByteArray(buffer.remaining()).also(buffer::get)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-        MusicSession.fromJson(JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8)))
-    }.getOrNull()
+        return MusicSession.fromJson(JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8)))
+    }
 
     fun write(session: MusicSession) {
         require(session.valid || session.canRefresh)

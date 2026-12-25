@@ -200,6 +200,7 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
     var choice by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val update by vm.update.collectAsStateWithLifecycle()
+    val diagnosticsEnabled by vm.diagnostics.enabled.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshCacheUsage() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topPadding(8.dp)).navigationBarsPadding()
         .padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -255,6 +256,9 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
                 choice = "update"
                 if (update.info == null) vm.checkUpdate()
             })
+            RowDivider()
+            SettingRow(Glyph.Clock, "诊断日志", if (diagnosticsEnabled) "已开启" else "已关闭",
+                onClick = { vm.navigate(Destination.Diagnostics) })
         }
     }
     when (choice) {
@@ -361,8 +365,8 @@ private fun SettingsChoiceRow(glyph: Glyph, label: String, options: List<Pair<St
 
 /** One switch target for the entire row, including the visible thumb. */
 @Composable
-private fun SettingsToggleRow(glyph: Glyph, label: String, checked: Boolean, subtitle: String,
-                              onChange: (Boolean) -> Unit) {
+internal fun SettingsToggleRow(glyph: Glyph, label: String, checked: Boolean, subtitle: String,
+                               onChange: (Boolean) -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).quietIndication(interaction)
         .toggleable(checked, interactionSource = interaction, indication = null,

@@ -25,7 +25,7 @@ import org.json.JSONObject
 
 /** Charts print their names on their covers; recommendations browse densely; a user's own collections stay a list. */
 enum class CollectionLayout { List, Covers, Compact }
-enum class Destination { Home, Search, Library, Settings, Login, Playlist, Playlists, Albums, Purchased, Local, Square }
+enum class Destination { Home, Search, Library, Settings, Diagnostics, Login, Playlist, Playlists, Albums, Purchased, Local, Square }
 enum class PlayerPanel { Artwork, Lyrics, Queue }
 enum class PurchasedTab(val label: String) { Albums("专辑"), Songs("单曲") }
 enum class WidgetTapAction(val label: String) {
@@ -133,6 +133,7 @@ data class AppState(
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LiltViewModel(application: Application, designPreview: Boolean = false) : AndroidViewModel(application) {
     private val app = application as LiltApplication
+    val diagnostics get() = app.diagnostics
     val repository by lazy { app.repository }
     val playback = PlaybackConnection(application)
     val player = playback.state
@@ -384,6 +385,7 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
     fun notify(message: String) { events.tryEmit(message) }
     fun onAppBackgrounded() { backgroundSince = SystemClock.elapsedRealtime() }
     fun onAppForegrounded() {
+        if (!state.value.preview) repository.recheckSession()
         val since = backgroundSince ?: return
         backgroundSince = null
         if (state.value.preview || SystemClock.elapsedRealtime() - since < MetadataFreshness.HOME_VALIDITY_MS) return

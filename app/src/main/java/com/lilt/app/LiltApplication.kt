@@ -1,6 +1,7 @@
 package com.lilt.app
 
 import android.app.Application
+import com.lilt.app.data.DiagnosticLog
 import com.lilt.app.data.QqMusicRepository
 import com.lilt.app.data.NetworkMonitor
 import com.lilt.app.data.LyricCache
@@ -10,7 +11,8 @@ import com.lilt.app.widget.PlayerWidgets
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class LiltApplication : Application() {
     val network by lazy { NetworkMonitor(this) }
-    val repository by lazy { QqMusicRepository(this, network) }
+    val diagnostics by lazy { DiagnosticLog(this) }
+    val repository by lazy { QqMusicRepository(this, network, diagnostics).also { it.maintainSession() } }
     val lyricCache by lazy { LyricCache(this) }
     /** One instance per process: SimpleCache locks its directory. */
     val audioCache by lazy { AudioCache(this) }
