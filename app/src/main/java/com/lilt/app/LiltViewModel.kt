@@ -100,6 +100,7 @@ data class AppState(
     val provider: String = "qq",
     val theme: ThemeMode = ThemeMode.System,
     val quality: String = "standard",
+    val autoFallback: Boolean = true,
     val recent: List<Song> = emptyList(),
     val local: List<Song> = emptyList(),
     /** Preparing downloads or editing selected songs. */
@@ -158,6 +159,7 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
         online = app.network.isOnline,
         theme = ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme", "") } ?: ThemeMode.System,
         quality = preferences.getString("quality", "standard") ?: "standard",
+        autoFallback = preferences.getBoolean("auto_fallback", true),
         endless = preferences.getBoolean("endless", false), normalize = preferences.getBoolean("normalize", false),
         fade = preferences.getBoolean("fade", false), wordLyrics = preferences.getBoolean("word_lyrics", true),
         downloadQuality = preferences.getString("download_quality", "hq") ?: "hq",
@@ -461,6 +463,10 @@ class LiltViewModel(application: Application, designPreview: Boolean = false) : 
     fun setQuality(quality: String) {
         preferences.edit().putString("quality", quality).apply()
         mutable.update { it.copy(quality = quality) }
+    }
+    fun setAutoFallback(enabled: Boolean) {
+        preferences.edit().putBoolean("auto_fallback", enabled).apply()
+        mutable.update { it.copy(autoFallback = enabled) }
     }
     fun refreshHome() = loadHome(force = true, manual = true)
 

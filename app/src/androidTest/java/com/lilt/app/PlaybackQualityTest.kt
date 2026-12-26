@@ -1,0 +1,231 @@
+package com.lilt.app
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.net.Uri
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceUtil
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.ContentMetadataMutations
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilt.app.data.QualityUnavailableException
+import com.lilt.app.playback.AudioCache
+import com.lilt.app.playback.AudioCacheKey
+import com.lilt.app.playback.PlaybackAudioSource
+import com.lilt.app.playback.PlaybackLoadPolicy
+import com.lilt.app.playback.PlayingQuality
+import com.lilt.app.playback.ResolvedTrack
+import com.lilt.app.playback.RoutingDataSource
+import com.lilt.app.playback.TrackMediaItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/** A real Media3 cache and decoder, with a file-only upstream and synthetic silence. */
+@RunWith(AndroidJUnit4::class)
+@androidx.annotation.OptIn(UnstableApi::class)
+class PlaybackQualityTest {
+    private val app = ApplicationProvider.getApplicationContext<Context>()
+    private val root = File(app.cacheDir, "quality-${UUID.randomUUID()}")
+    private val levels = ConcurrentHashMap<String, PlayingQuality>()
+    private val wav = silence()
+    private lateinit var audio: AudioCache
+    private lateinit var file: Uri
+
+    @Before fun setUp() {
+        audio = AudioCache(object : ContextWrapper(app) {
+            override fun getCacheDir() = File(root, "cache").apply { mkdirs() }
+            override fun getFilesDir() = File(root, "files").apply { mkdirs() }
+        })
+        file = Uri.fromFile(File(root, "silence.wav").apply { writeBytes(wav) })
+    }
+
+    @After fun tearDown() {
+        audio.cache.release()
+        root.deleteRecursively()
+    }
+
+    @Test fun partialSqDoesNotPolluteHqAndSeekKeepsTheSameEncoding() {
+        val sq = AudioCacheKey.of("first", "lossless")
+        val hq = AudioCacheKey.of("first", "hq")
+        val prefix = ByteArray(4096) { 0x5A }
+        seedPrefix(sq, prefix)
+        val attempts = mutableListOf<String>()
+        var sqAvailable = false
+        val source = sources { _, quality ->
+            attempts += quality
+            if (quality == "lossless" && !sqAvailable) throw QualityUnavailableException(signedIn = true, quality = quality)
+            file
+        }.createDataSource()
+
+        assertArrayEquals(wav, source.readFixture())
+        assertEquals(listOf("lossless", "hq"), attempts)
+        assertEquals(PlayingQuality("lossless", "hq", downgraded = true), levels["one"])
+        assertArrayEquals(prefix, audio.cache.getCachedSpans(sq).single().file!!.readBytes())
+        assertTrue(audio.cache.isCached(hq, 0, wav.size.toLong()))
+        assertEquals("hq", audio.cachedQuality("first", "hq", false))
+        val redirect = ContentMetadata.getRedirectedUri(audio.cache.getContentMetadata(hq))
+        assertTrue(redirect == null || redirect.scheme == "lilt")
+
+        // The same period reopens at a byte offset inside the incompatible SQ prefix.
+        sqAvailable = true
+        attempts.clear()
+        assertArrayEquals(wav.copyOfRange(512, wav.size), source.readFixture(position = 512L))
+        assertTrue(attempts.isEmpty())
+        assertEquals("hq", levels["one"]?.actual)
+    }
+
+    @Test fun disablingFallbackOrTimingOutStopsAtTheRequestedQuality() {
+        for (enabled in listOf(false, true)) {
+            val attempts = mutableListOf<String>()
+            val source = sources(enabled) { _, quality ->
+                attempts += quality
+                if (quality == "lossless") {
+                    if (enabled) throw SocketTimeoutException("fixture")
+                    throw QualityUnavailableException(signedIn = true, quality = quality)
+                }
+                file
+            }.createDataSource()
+            val failure = runCatching { source.readFixture() }.exceptionOrNull()
+            assertNotNull(failure)
+            if (enabled) assertTrue(failure is SocketTimeoutException)
+            assertEquals(listOf("lossless"), attempts)
+            assertTrue(levels.isEmpty())
+        }
+    }
+
+    @Test fun prefetchCachesOnlyTheSelectedQualityWithoutPublishingPlayback() {
+        val attempts = mutableListOf<String>()
+        val source = PlaybackAudioSource(audio, FileDataSource.Factory(), { true }, { "lossless" }, { true },
+            resolve = { _, quality ->
+                attempts += quality
+                if (quality != "standard") throw QualityUnavailableException(signedIn = true, quality = quality)
+                file
+            },
+            onQuality = { _, _ -> fail("Prefetch changed the playing quality") })
+        val spec = DataSpec.Builder().setUri("lilt://song/next?quality=lossless").setKey("two").build()
+        val selected = source.select(spec, "lossless")
+        CacheWriter(selected.source, selected.spec, null, null).cache()
+        audio.refresh()
+        assertEquals(listOf("lossless", "hq", "standard"), attempts)
+        assertEquals(setOf(AudioCacheKey.of("next", "standard")), audio.cache.keys)
+        assertEquals("standard", audio.cachedQuality("next", "lossless", false))
+    }
+
+    @Test fun playerDoesNotRepeatAnExhaustedQualityLadder() = runBlocking<Unit>(Dispatchers.Main) {
+        val attempts = mutableListOf<String>()
+        val factory = sources { _, quality ->
+            attempts.add(quality)
+            throw QualityUnavailableException(true, quality)
+        }
+        val player = ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(factory)
+            .setLoadErrorHandlingPolicy(PlaybackLoadPolicy())).build()
+        try {
+            player.setMediaItem(TrackMediaItem.toMediaItem(
+                ResolvedTrack("missing", "Silence", "Fixture", url = "lilt://song/missing")))
+            player.prepare()
+            withTimeout(8_000) { while (player.playerError == null) delay(50) }
+            assertEquals(listOf("lossless", "hq", "standard"), attempts)
+            assertTrue(levels.isEmpty())
+        } finally { player.release() }
+    }
+
+    @Test fun completeOfflineAlternativeRequiresNoNetworkOrOnlineDowngrade() {
+        val writer = sources { _, _ -> file }.createDataSource()
+        assertArrayEquals(wav, writer.readFixture())
+        val offline = PlaybackAudioSource(audio, FileDataSource.Factory(), { false }, { "hq" }, { false },
+            resolve = { _, _ -> error("Offline playback must not request a link") },
+            onQuality = { key, value -> levels[requireNotNull(key)] = value })
+        assertArrayEquals(wav, offline.readFixture())
+        assertEquals(PlayingQuality("hq", "lossless"), levels["one"])
+    }
+
+    @Test fun playerSeeksAndRetriesThePreferredQualityOnTheNextItem() = runBlocking<Unit>(Dispatchers.Main) {
+        val factory = sources { uri, quality ->
+            if (uri.lastPathSegment == "first" && quality == "lossless")
+                throw QualityUnavailableException(signedIn = true, quality = quality)
+            file
+        }
+        val player = ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build()
+        try {
+            val queue = listOf("first", "second").map { mid ->
+                TrackMediaItem.toMediaItem(ResolvedTrack(mid, mid, "Fixture", "", "", "lilt://song/$mid?quality=lossless"))
+            }
+            val first = TrackMediaItem.queueKey(queue[0], 0)
+            val second = TrackMediaItem.queueKey(queue[1], 1)
+            player.setMediaItems(queue)
+            player.prepare()
+            player.play()
+            player.awaitPlaying(0, 100)
+            assertEquals(PlayingQuality("lossless", "hq", downgraded = true), levels[first])
+            player.seekTo(5_000)
+            player.awaitPlaying(0, 5_100)
+            player.seekToNextMediaItem()
+            player.awaitPlaying(1, 100)
+            assertEquals(PlayingQuality("lossless", "lossless"), levels[second])
+            assertEquals("hq", levels[first]?.actual)
+        } finally { player.release() }
+    }
+
+    private suspend fun ExoPlayer.awaitPlaying(index: Int, position: Long) = withTimeout(10_000) {
+        while (currentMediaItemIndex != index || !isPlaying || currentPosition < position) {
+            playerError?.let { throw it }
+            delay(30)
+        }
+    }
+
+    private fun sources(enabled: Boolean = true, resolve: (Uri, String) -> Uri): DataSource.Factory {
+        val files = FileDataSource.Factory()
+        return RoutingDataSource.Factory(DataSource.Factory {
+            PlaybackAudioSource(audio, files, { true }, { "lossless" }, { enabled }, resolve,
+                onQuality = { key, value -> levels[requireNotNull(key)] = value })
+        }, files)
+    }
+
+    private fun DataSource.readFixture(position: Long = 0L): ByteArray = try {
+        open(DataSpec.Builder().setUri("lilt://song/first?quality=lossless").setKey("one").setPosition(position).build())
+        DataSourceUtil.readToEnd(this)
+    } finally { close() }
+
+    private fun seedPrefix(key: String, bytes: ByteArray) {
+        val cache = audio.cache
+        val span = cache.startReadWrite(key, 0, bytes.size.toLong())
+        try {
+            val target = cache.startFile(key, 0, bytes.size.toLong())
+            target.writeBytes(bytes)
+            cache.commitFile(target, bytes.size.toLong())
+            val metadata = ContentMetadataMutations()
+            ContentMetadataMutations.setContentLength(metadata, wav.size.toLong())
+            cache.applyContentMetadataMutations(key, metadata)
+        } finally { cache.releaseHoleSpan(span) }
+        audio.refresh()
+    }
+
+    private fun silence(): ByteArray {
+        val bytes = 20 * 8_000 * 2
+        return ByteBuffer.allocate(44 + bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + bytes); put("WAVEfmt ".toByteArray())
+            putInt(16); putShort(1); putShort(1); putInt(8_000); putInt(16_000); putShort(2); putShort(16)
+            put("data".toByteArray()); putInt(bytes)
+        }.array()
+    }
+}

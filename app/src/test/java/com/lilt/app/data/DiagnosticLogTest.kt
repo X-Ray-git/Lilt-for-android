@@ -40,6 +40,7 @@ class DiagnosticLogTest {
         log.setEnabled(false)
         assertFalse(log.enabled.value)
         log.record(DiagnosticEvent.REFRESH_EXPIRED)
+        log.playback(DiagnosticEvent.PLAYBACK_NETWORK_FAILED, "hq")
         assertTrue(log.read().lines().single().endsWith("已读取本地登录状态"))
         log.clear()
         assertEquals("", log.read())
@@ -49,6 +50,45 @@ class DiagnosticLogTest {
         log.clear()
         log.record(DiagnosticEvent.SESSION_RESTORED)
         assertTrue(log.read().lines().single().endsWith("已读取本地登录状态"))
+    }
+
+    @Test fun playbackPreservesLegacyRowsAndDistinguishesActualQualities() = runBlocking<Unit> {
+        val directory = temporary.newFolder()
+        val now = 1_800_000_000_000L
+        File(directory, "session.log").writeText("${now - 1}|QQ_LOGIN||86400|true\n")
+        val log = DiagnosticLog(directory, now = { now })
+        repeat(2) { log.playback(DiagnosticEvent.PLAYBACK_FALLBACK, "lossless", "hq") }
+        log.playback(DiagnosticEvent.PLAYBACK_FALLBACK, "lossless", "standard")
+        log.playback(DiagnosticEvent.PLAYBACK_QUALITY_UNAVAILABLE, "hq", code = -1)
+        val text = log.read()
+        val lines = text.lines()
+        assertEquals(4, lines.size)
+        assertTrue(lines[0].endsWith("QQ 扫码登录成功，凭据有效期 24 小时，有续期凭据"))
+        assertTrue(lines[1].endsWith("已降低音质播放，请求音质 无损 SQ，实际音质 高品质 HQ"))
+        assertTrue(lines[2].endsWith("实际音质 标准"))
+        assertTrue(lines[3].endsWith("所选音质不可用，服务码 -1，请求音质 高品质 HQ"))
+        assertEquals(text, DiagnosticLog(directory, now = { now }).read())
+    }
+
+    @Test fun playbackNeverPersistsUntrustedStringsOrExportsMalformedRows() = runBlocking<Unit> {
+        val directory = temporary.newFolder()
+        val now = 1_800_000_000_000L
+        val log = DiagnosticLog(directory, now = { now })
+        log.playback(DiagnosticEvent.PLAYBACK_SOURCE_FAILED, "secret|hq\n", "https://example.org/secret")
+        log.playback(DiagnosticEvent.PLAYBACK_ACCESS_DENIED, "HQ", code = 7)
+        log.playback(DiagnosticEvent.PLAYBACK_LOGIN_REQUIRED, "standard", "higher")
+        val original = log.read()
+        val lines = original.lines()
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].endsWith("获取播放链接失败"))
+        assertTrue(lines[1].endsWith("播放权限不足，服务码 7"))
+        assertTrue(lines[2].endsWith("播放需要登录，请求音质 标准"))
+        val file = directory.listFiles()!!.single()
+        val saved = file.readText()
+        assertFalse(saved.contains("secret"))
+        file.appendText("$now|PLAYBACK_FALLBACK||lossless|secret\n$now|PLAYBACK_NETWORK_FAILED||123|true\n")
+        assertEquals(original, log.read())
+        assertEquals(saved, file.readText())
     }
 
     @Test fun duplicateBurstDoesNotHideDifferentFailureCodesOrLaterRetries() = runBlocking<Unit> {

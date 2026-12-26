@@ -37,6 +37,14 @@ enum class DiagnosticEvent(internal val label: String) {
     SESSION_CLEARED("已清除失效的登录状态"),
     SIGNED_OUT("已主动退出登录"),
     SESSION_SAVE_FAILED("保存本地登录状态失败"),
+    PLAYBACK_FALLBACK("已降低音质播放"),
+    PLAYBACK_QUALITY_UNAVAILABLE("所选音质不可用"),
+    PLAYBACK_LOGIN_REQUIRED("播放需要登录"),
+    PLAYBACK_ACCESS_DENIED("播放权限不足"),
+    PLAYBACK_NETWORK_FAILED("播放网络请求失败"),
+    PLAYBACK_SOURCE_FAILED("获取播放链接失败");
+
+    internal val isPlayback get() = name.startsWith("PLAYBACK_")
 }
 
 /** Application-scoped. All file operations use the same serial IO queue, including reads and clears. */
@@ -75,14 +83,27 @@ class DiagnosticLog internal constructor(
         lifetimeSeconds: Long? = null,
         refreshable: Boolean? = null,
     ) {
-        if (!enabled.value) return
-        val entry = Entry(now(), event, code, lifetimeSeconds?.takeIf { it > 0 }, refreshable)
+        if (!enabled.value || event.isPlayback) return
+        enqueue(Entry(now(), event, code, lifetimeSeconds?.takeIf { it > 0 }, refreshable))
+    }
+
+    @Synchronized fun playback(
+        event: DiagnosticEvent,
+        requested: String,
+        actual: String? = null,
+        code: Int? = null,
+    ) {
+        if (!enabled.value || !event.isPlayback) return
+        enqueue(Entry(now(), event, code, requested = Quality.from(requested), actual = Quality.from(actual)))
+    }
+
+    private fun enqueue(entry: Entry) {
         previous?.let {
             if (entry.time - it.time in 0L until 60_000L && entry == it.copy(time = entry.time)) return
         }
         previous = entry
         worker.launch {
-            // Diagnostic failures must never cancel a login or write to the system log.
+            // Diagnostic failures must never interrupt the app or write to the system log.
             runCatching {
                 val size = entry.size()
                 if (size > maxBytes) return@runCatching
@@ -129,10 +150,22 @@ class DiagnosticLog internal constructor(
         return keep
     }
 
+    private enum class Quality(val key: String, val label: String) {
+        STANDARD("standard", "标准"), HQ("hq", "高品质 HQ"), LOSSLESS("lossless", "无损 SQ");
+
+        companion object {
+            fun from(key: String?) = entries.find { it.key == key }
+        }
+    }
+
     private data class Entry(
-        val time: Long, val event: DiagnosticEvent, val code: Int?, val lifetime: Long?, val refreshable: Boolean?,
+        val time: Long, val event: DiagnosticEvent, val code: Int?,
+        val lifetime: Long? = null, val refreshable: Boolean? = null,
+        val requested: Quality? = null, val actual: Quality? = null,
     ) {
-        fun line() = listOf(time, event.name, code, lifetime, refreshable).joinToString("|") { it?.toString().orEmpty() }
+        // Keep the original five columns. The event determines the types of the last two.
+        fun line() = listOf(time, event.name, code, requested?.key ?: lifetime, actual?.key ?: refreshable)
+            .joinToString("|") { it?.toString().orEmpty() }
 
         // Bound both the ASCII file and the rendered UTF-8 export, including timestamp and newline.
         fun size() = maxOf(line().length + 1, message().toByteArray().size + 17)
@@ -145,6 +178,8 @@ class DiagnosticLog internal constructor(
                 if (lifetime % 3600 == 0L) append("${lifetime / 3600} 小时") else append("$lifetime 秒")
             }
             if (refreshable != null) append(if (refreshable) "，有续期凭据" else "，无续期凭据")
+            if (requested != null) append("，请求音质 ${requested.label}")
+            if (actual != null) append("，实际音质 ${actual.label}")
         }
 
         companion object {
@@ -154,8 +189,13 @@ class DiagnosticLog internal constructor(
                 if (fields.size != 5) return null
                 val time = fields[0].toLongOrNull() ?: return null
                 val event = DiagnosticEvent.entries.find { it.name == fields[1] } ?: return null
-                return Entry(time, event, fields[2].toIntOrNull(), fields[3].toLongOrNull(),
-                    fields[4].toBooleanStrictOrNull()).takeIf { it.line() == line }
+                val code = fields[2].toIntOrNull()
+                val entry = if (event.isPlayback) {
+                    Entry(time, event, code, requested = Quality.from(fields[3]), actual = Quality.from(fields[4]))
+                } else {
+                    Entry(time, event, code, fields[3].toLongOrNull(), fields[4].toBooleanStrictOrNull())
+                }
+                return entry.takeIf { it.line() == line }
             }
         }
     }

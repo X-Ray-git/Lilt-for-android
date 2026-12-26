@@ -226,6 +226,9 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
         SettingsSection("播放") {
             SettingsChoiceRow(Glyph.Headphones, "在线播放音质", QualityOptions, state.quality, vm::setQuality)
             RowDivider()
+            SettingsToggleRow(Glyph.Adjust, "音质自动降级", state.autoFallback,
+                "首选音质不可用时，尝试以较低音质在线播放", vm::setAutoFallback)
+            RowDivider()
             SettingsChoiceRow(Glyph.Download, "下载音质", QualityOptions, state.downloadQuality, vm::setDownloadQuality)
             RowDivider()
             SettingsToggleRow(Glyph.Volume, "音量均衡", state.normalize, "按响度统一不同歌曲的音量", vm::setNormalize)
@@ -515,5 +518,3 @@ fun LocalScreen(state: AppState, vm: LiltViewModel, bottomPadding: Dp, onMore: (
         } else item { EmptyState("把音乐带在身边", "从设备中选择音频文件", Glyph.Folder, "导入音频") { picker.launch(arrayOf("audio/*")) } }
     }
 }
-
-fun qualityLabel(quality: String) = when (quality) { "hq" -> "高品质 HQ"; "lossless" -> "无损 SQ"; else -> "标准" }

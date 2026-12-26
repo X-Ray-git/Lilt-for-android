@@ -14,6 +14,13 @@ data class ResolvedTrack(
     val song: Song? = null,
 )
 
+data class PlayingQuality(
+    val requested: String,
+    val actual: String,
+    val downgraded: Boolean = false,
+    val local: Boolean = false,
+)
+
 data class PlaybackSnapshot(
     val tracks: List<ResolvedTrack> = emptyList(),
     val currentIndex: Int = -1,
@@ -33,6 +40,7 @@ data class PlaybackSnapshot(
     val queueKeys: List<String> = emptyList(),
     /** Positions in [tracks] in next-button order, wrapping at most once. */
     val upcomingIndices: List<Int> = emptyList(),
+    val playingQuality: PlayingQuality? = null,
 ) {
     val current: ResolvedTrack?
         get() = tracks.getOrNull(currentIndex)

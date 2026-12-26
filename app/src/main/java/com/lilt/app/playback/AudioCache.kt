@@ -91,66 +91,38 @@ class AudioCache(context: Context) {
     }
 }
 
-/** Select a complete alternative before entering Media3's cache, never in its URL resolver. */
-@UnstableApi
-class CachedAudioDataSource(
-    private val audio: AudioCache,
-    private val isOnline: () -> Boolean,
-    private val online: DataSource.Factory,
-    private val offline: DataSource.Factory,
-) : DataSource {
-    private var source: DataSource? = null
-    private val listeners = mutableListOf<TransferListener>()
-    override fun addTransferListener(transferListener: TransferListener) { listeners += transferListener }
-    override fun open(dataSpec: DataSpec): Long {
-        val connected = isOnline()
-        val mid = dataSpec.uri.lastPathSegment.orEmpty()
-        val requested = dataSpec.uri.getQueryParameter("quality") ?: "standard"
-        val quality = audio.cachedQuality(mid, requested, connected)
-            ?: throw java.io.IOException("No complete cached audio")
-        val actual = (if (connected) online else offline).createDataSource()
-        listeners.forEach(actual::addTransferListener)
-        source = actual
-        return actual.open(dataSpec.buildUpon().setKey(AudioCacheKey.of(mid, quality)).build())
-    }
-    override fun read(buffer: ByteArray, offset: Int, length: Int) = requireNotNull(source).read(buffer, offset, length)
-    override fun getUri(): Uri? = source?.uri
-    override fun getResponseHeaders(): Map<String, List<String>> = source?.responseHeaders.orEmpty()
-    override fun close() {
-        try { source?.close() } finally { source = null; audio.refresh() }
-    }
-
-    class Factory(
-        private val audio: AudioCache, private val isOnline: () -> Boolean,
-        private val online: DataSource.Factory, private val offline: DataSource.Factory,
-    ) : DataSource.Factory {
-        override fun createDataSource() = CachedAudioDataSource(audio, isOnline, online, offline)
-    }
-}
-
 /** Online songs (lilt://) go through the cache; local files are read directly. */
 @UnstableApi
 class RoutingDataSource(private val online: DataSource.Factory, private val local: DataSource.Factory,
-    private val downloaded: (String) -> Uri? = { null }) : DataSource {
+    private val downloaded: (String) -> Uri? = { null },
+    private val onLocal: (String?) -> Unit = {}) : DataSource {
     private val listeners = mutableListOf<TransferListener>()
+    // One instance per Media3 period. Re-opening after a seek must keep the same file and format.
     private var current: DataSource? = null
+    private var download: Uri? = null
 
     override fun addTransferListener(transferListener: TransferListener) { listeners += transferListener }
     override fun open(dataSpec: DataSpec): Long {
         val isOnlineSong = dataSpec.uri.scheme == "lilt"
-        val download = if (isOnlineSong) downloaded(dataSpec.uri.lastPathSegment.orEmpty()) else null
-        val source = (if (isOnlineSong && download == null) online else local).createDataSource()
-        listeners.forEach(source::addTransferListener)
-        current = source
-        return source.open(if (download == null) dataSpec else dataSpec.withUri(download))
+        val source = current ?: run {
+            download = if (isOnlineSong) downloaded(dataSpec.uri.lastPathSegment.orEmpty()) else null
+            (if (isOnlineSong && download == null) online else local).createDataSource().also {
+                listeners.forEach(it::addTransferListener)
+                current = it
+            }
+        }
+        val length = source.open(download?.let(dataSpec::withUri) ?: dataSpec)
+        if (!isOnlineSong || download != null) onLocal(dataSpec.key)
+        return length
     }
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int = requireNotNull(current).read(buffer, offset, length)
     override fun getUri(): Uri? = current?.uri
     override fun getResponseHeaders(): Map<String, List<String>> = current?.responseHeaders.orEmpty()
-    override fun close() { try { current?.close() } finally { current = null } }
+    override fun close() { current?.close() }
 
     class Factory(private val online: DataSource.Factory, private val local: DataSource.Factory,
-        private val downloaded: (String) -> Uri? = { null }) : DataSource.Factory {
-        override fun createDataSource(): DataSource = RoutingDataSource(online, local, downloaded)
+        private val downloaded: (String) -> Uri? = { null },
+        private val onLocal: (String?) -> Unit = {}) : DataSource.Factory {
+        override fun createDataSource(): DataSource = RoutingDataSource(online, local, downloaded, onLocal)
     }
 }

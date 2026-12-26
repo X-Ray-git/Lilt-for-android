@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.lilt.app.LiltApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +39,7 @@ import kotlin.coroutines.resumeWithException
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackConnection(context: Context) {
     private val appContext = context.applicationContext
+    private val reports = (appContext as LiltApplication).playbackReports
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val connectMutex = Mutex()
     private val mainExecutor = Executor { Handler(Looper.getMainLooper()).post(it) }
@@ -51,10 +53,6 @@ class PlaybackConnection(context: Context) {
         override fun onEvents(player: Player, events: Player.Events) {
             publish()
             updateTicker()
-        }
-
-        override fun onPlayerError(error: PlaybackException) {
-            mutableState.value = mutableState.value.copy(error = playbackErrorMessage(error))
         }
     }
 
@@ -222,7 +220,8 @@ class PlaybackConnection(context: Context) {
             keys.add(TrackMediaItem.queueKey(item, index))
             TrackMediaItem.fromMediaItem(item)
         }
-        val failure = player.playerError?.let(::playbackErrorMessage)
+        val report = reports[keys.getOrNull(player.currentMediaItemIndex)]
+        val failure = player.playerError?.let { report?.failure ?: playbackErrorMessage(it) }
         mutableState.value = PlaybackSnapshot(
             tracks = tracks,
             currentIndex = player.currentMediaItemIndex.takeIf { tracks.isNotEmpty() } ?: -1,
@@ -234,7 +233,8 @@ class PlaybackConnection(context: Context) {
                 ?: tracks.getOrNull(player.currentMediaItemIndex)?.song?.durationMs ?: 0,
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
-            error = failure ?: mutableState.value.error,
+            error = failure,
+            playingQuality = report?.quality,
             sampledAtMs = android.os.SystemClock.elapsedRealtime(),
             source = player.currentMediaItem?.let(TrackMediaItem::source).orEmpty(),
             queueKeys = keys,

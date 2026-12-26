@@ -15,8 +15,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -76,32 +74,21 @@ class LiltPlaybackService : MediaLibraryService() {
                 mapOf("Referer" to "https://y.qq.com/", "Origin" to "https://y.qq.com"),
             )
         val plain = DefaultDataSource.Factory(this, httpFactory)
-        val resolvingFactory = DataSource.Factory {
-            // Resolver state belongs to a single loader; playback and prefetch can run together.
-            ResolvingDataSource(plain.createDataSource(), object : ResolvingDataSource.Resolver {
-                private var sourceUri: Uri? = null
-                override fun resolveDataSpec(spec: DataSpec): DataSpec {
-                    val uri = spec.uri
-                    sourceUri = uri.takeIf { it.scheme == "lilt" }
-                    if (sourceUri == null) return spec
-                    val quality = uri.getQueryParameter("quality") ?: preferences.getString("quality", "standard") ?: "standard"
-                    // Media3 calls the resolver on its loader thread, never the main thread.
-                    val url = runBlocking { app.repository.songUrl(songFromUri(uri), quality, strictQuality = true) }
-                    return spec.withUri(Uri.parse(url))
-                }
-
-                // CacheDataSource persists getUri() as redirect metadata. Signed URLs must stay transient.
-                override fun resolveReportedUri(uri: Uri): Uri = sourceUri ?: uri
-            })
+        val reports = app.playbackReports
+        val onlineAudio = {
+            PlaybackAudioSource(app.audioCache, plain, { app.network.isOnline },
+                ::preferredQuality, ::autoFallback, { uri, quality ->
+                    // Only invoked on a loader or prefetch thread.
+                    Uri.parse(runBlocking { app.repository.songUrl(songFromUri(uri), quality, strictQuality = true) })
+                }, reports::opened, reports::failed)
         }
-        // CachedAudioDataSource supplies a stable song/quality key before signed URL resolution.
-        val cached = CacheDataSource.Factory().setCache(app.audioCache.cache).setUpstreamDataSourceFactory(resolvingFactory)
-        val cacheOnly = CacheDataSource.Factory().setCache(app.audioCache.cache)
-            .setUpstreamDataSourceFactory(null).setCacheWriteDataSinkFactory(null)
-        val onlineAudio = CachedAudioDataSource.Factory(app.audioCache, { app.network.isOnline }, cached, cacheOnly)
+        val routing = RoutingDataSource.Factory(DataSource.Factory(onlineAudio), plain, downloads::uri) { key ->
+            reports.opened(key, PlayingQuality(preferredQuality(), "", local = true))
+        }
         val exo = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
-                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(RoutingDataSource.Factory(onlineAudio, plain, downloads::uri)),
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(routing)
+                    .setLoadErrorHandlingPolicy(PlaybackLoadPolicy()),
             )
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -118,7 +105,7 @@ class LiltPlaybackService : MediaLibraryService() {
             override fun onEvents(player: Player, events: Player.Events) {
                 skipUnavailable(exo)
                 fetchCurrentLyrics(exo)
-                prefetchNext(exo, cached)
+                prefetchNext(exo, onlineAudio)
             }
         })
         scope.launch {
@@ -129,7 +116,7 @@ class LiltPlaybackService : MediaLibraryService() {
                 }
                 skipUnavailable(exo)
                 fetchCurrentLyrics(exo)
-                prefetchNext(exo, cached)
+                prefetchNext(exo, onlineAudio)
             }
         }
         scope.launch {
@@ -172,8 +159,9 @@ class LiltPlaybackService : MediaLibraryService() {
         val item = exo.currentMediaItem ?: return
         val uri = item.localConfiguration?.uri ?: return
         if (uri.scheme != "lilt") return
-        val requested = uri.getQueryParameter("quality") ?: "standard"
-        if (app.audioCache.cachedQuality(item.mediaId, requested, false) == requested) return
+        val current = app.playbackReports[TrackMediaItem.queueKey(item, exo.currentMediaItemIndex)]?.quality
+        val requested = current?.actual ?: preferredQuality()
+        if (current?.local == true || app.audioCache.cachedQuality(item.mediaId, requested, false) == requested) return
         val index = exo.currentMediaItemIndex
         val position = exo.currentPosition
         exo.stop()
@@ -210,7 +198,10 @@ class LiltPlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun prefetchNext(exo: ExoPlayer, cached: CacheDataSource.Factory) {
+    private fun preferredQuality() = preferences.getString("quality", "standard") ?: "standard"
+    private fun autoFallback() = preferences.getBoolean("auto_fallback", true)
+
+    private fun prefetchNext(exo: ExoPlayer, onlineAudio: () -> PlaybackAudioSource) {
         val app = application as LiltApplication
         if (!app.network.isOnline || !exo.playWhenReady) { cancelPrefetch(); return }
         val nextIndex = exo.nextMediaItemIndex
@@ -218,8 +209,8 @@ class LiltPlaybackService : MediaLibraryService() {
         val item = exo.getMediaItemAt(nextIndex)
         val uri = item.localConfiguration?.uri
         if (uri?.scheme != "lilt") { cancelPrefetch(); return }
-        val quality = uri.getQueryParameter("quality") ?: "standard"
-        val key = AudioCacheKey.of(item.mediaId, quality)
+        val quality = preferredQuality()
+        val key = AudioCacheKey.of(item.mediaId, quality) + "|" + autoFallback()
         if (prefetchIdentity == key) return
         cancelPrefetch()
         prefetchIdentity = key
@@ -234,7 +225,9 @@ class LiltPlaybackService : MediaLibraryService() {
                     if (error is CancellationException) throw error
                 }
                 ensureActive()
-                writer = CacheWriter(cached.createDataSource(), DataSpec.Builder().setUri(uri).setKey(key).build(), null, null)
+                val selected = onlineAudio().select(DataSpec.Builder().setUri(uri).build(), quality)
+                ensureActive()
+                writer = CacheWriter(selected.source, selected.spec, null, null)
                 prefetchWriter = writer
                 ensureActive()
                 writer.cache()

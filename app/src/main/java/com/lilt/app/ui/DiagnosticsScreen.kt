@@ -86,7 +86,7 @@ internal fun DiagnosticsScreen(vm: LiltViewModel) {
             Text("诊断日志", Modifier.padding(top = 14.dp, bottom = 20.dp), style = MaterialTheme.typography.headlineLarge)
             GroupCard {
                 SettingsToggleRow(Glyph.Clock, "记录诊断日志", enabled,
-                    "记录登录和续期情况，不含账号或登录凭据", log::setEnabled)
+                    "记录登录、续期、播放失败和音质降级情况，不含账号、登录凭据或听歌记录", log::setEnabled)
                 RowDivider()
                 Row(Modifier.fillMaxWidth()) {
                     QuietTextButton({
@@ -118,7 +118,7 @@ internal fun DiagnosticsScreen(vm: LiltViewModel) {
             when {
                 busy -> LoadingState()
                 readFailed -> EmptyState("无法读取日志", glyph = Glyph.Alert, action = "重试", onAction = ::refresh)
-                else -> EmptyState("暂无诊断日志", if (enabled) "下次登录或续期后，记录会显示在这里" else "日志记录已关闭",
+                else -> EmptyState("暂无诊断日志", if (enabled) "登录、续期、播放失败或音质降级后，记录会显示在这里" else "日志记录已关闭",
                     glyph = Glyph.Clock)
             }
         }

@@ -273,10 +273,13 @@ class QqMusicRepository(
                 parameters.put("ctx", 0)
                 rpc("music.vkey.GetVkey", "UrlGetVkey", parameters)
             }
-            val entry = data.optJSONArray("midurlinfo").objects().firstOrNull {
-                (it.text("songmid").isBlank() || it.text("songmid") == complete.mid) && it.text("purl").isNotBlank()
-            } ?: continue
-            val purl = entry.text("purl")
+            val purl = if (strictQuality) {
+                StreamQuality.playbackPath(data, complete.mid, quality, signed != null)
+            } else {
+                data.optJSONArray("midurlinfo").objects().firstOrNull {
+                    (it.text("songmid").isBlank() || it.text("songmid") == complete.mid) && it.text("purl").isNotBlank()
+                }?.text("purl") ?: continue
+            }
             val domains = data.optJSONArray("sip").strings().filter(::validStreamDomain)
             val domain = domains.firstOrNull { !it.startsWith("http://ws") } ?: domains.firstOrNull()
             if (domain != null) return domain.toHttpUrl().resolve(purl)?.toString()
@@ -1066,7 +1069,7 @@ class QqMusicRepository(
         http: OkHttpClient? = null, expect: Int? = null,
     ): HttpReply = suspendCancellableCoroutine { continuation ->
         if (!network.isOnline) {
-            continuation.resumeWithException(MusicApiException("网络连接失败，请稍后重试"))
+            continuation.resumeWithException(MusicApiException("网络连接失败，请稍后重试", cause = java.net.NoRouteToHostException()))
             return@suspendCancellableCoroutine
         }
         val builder = Request.Builder().url(url).header("User-Agent", if (auth) "Mozilla/5.0" else USER_AGENT)

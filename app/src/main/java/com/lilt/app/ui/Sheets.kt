@@ -208,9 +208,13 @@ fun PlaylistPickerSheet(playlists: List<Playlist>, dark: Boolean, backdrop: Stri
 
 @Composable
 fun ChoiceSheet(title: String, options: List<Pair<String, String>>, selected: String,
-                onDismiss: () -> Unit, dark: Boolean = false, backdrop: String = "", onSelect: (String) -> Unit) {
+                onDismiss: () -> Unit, dark: Boolean = false, backdrop: String = "", subtitle: String? = null,
+                onSelect: (String) -> Unit) {
     LiltSheet(onDismiss, dark, backdrop) { colors ->
-        Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = colors.secondary)
+        }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.tile).padding(horizontal = 16.dp, vertical = 2.dp)) {
             options.forEachIndexed { index, (id, label) ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).quietClickable { onSelect(id) }, verticalAlignment = Alignment.CenterVertically) {

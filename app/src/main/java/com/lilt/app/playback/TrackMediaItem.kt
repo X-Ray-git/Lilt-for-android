@@ -19,25 +19,29 @@ internal object TrackMediaItem {
     private const val QUEUE_KEY = "com.lilt.queueKey"
     private val nextKey = AtomicLong()
 
-    fun toMediaItem(track: ResolvedTrack, source: String = ""): MediaItem = MediaItem.Builder()
-        .setMediaId(track.id)
-        .setUri(track.url)
-        .setMediaMetadata(MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-            .setIsBrowsable(false)
-            .setIsPlayable(true)
-            .apply { if (track.artwork.isNotBlank()) setArtworkUri(Uri.parse(track.artwork)) }
-            .setExtras(Bundle().apply {
-                putString(QUEUE_KEY, nextKey.incrementAndGet().toString())
-                track.song?.let { putString(SONG, ModelJson.encodeSong(it).toString()) }
-                putString(SOURCE, source)
-                // MediaController may omit localConfiguration. This is a stable lilt/local URI.
-                putString(ADDRESS, track.url)
-            })
-            .build())
-        .build()
+    fun toMediaItem(track: ResolvedTrack, source: String = ""): MediaItem {
+        val queueKey = nextKey.incrementAndGet().toString()
+        return MediaItem.Builder()
+            .setCustomCacheKey(queueKey)
+            .setMediaId(track.id)
+            .setUri(track.url)
+            .setMediaMetadata(MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album)
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .apply { if (track.artwork.isNotBlank()) setArtworkUri(Uri.parse(track.artwork)) }
+                .setExtras(Bundle().apply {
+                    putString(QUEUE_KEY, queueKey)
+                    track.song?.let { putString(SONG, ModelJson.encodeSong(it).toString()) }
+                    putString(SOURCE, source)
+                    // MediaController may omit localConfiguration. This is a stable lilt/local URI.
+                    putString(ADDRESS, track.url)
+                })
+                .build())
+            .build()
+    }
 
     fun song(item: MediaItem): Song? = item.mediaMetadata.extras?.getString(SONG)?.let {
         runCatching { ModelJson.decodeSong(JSONObject(it)) }.getOrNull()

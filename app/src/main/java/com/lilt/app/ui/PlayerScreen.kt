@@ -123,7 +123,7 @@ fun PlayerScreen(state: AppState, player: PlaybackSnapshot, vm: LiltViewModel, o
                                     TrackHeading(title, listOf(artist, album).filter { it.isNotBlank() }.joinToString(" — "),
                                         song?.mid in state.liked, state.likeBusy, { vm.toggleLike() }, { song?.let(onMore) })
                                     PlayerProgress(player, state.preview, vm.playback::seekTo, Modifier.padding(top = if (compact) 16.dp else 24.dp),
-                                        qualityChip(state.quality)) { showQuality = true }
+                                        player.playingQualityLabel(state, compact = true)) { showQuality = true }
                                     TransportControls(player, vm, prevNext = 40.dp, pause = 54.dp,
                                         Modifier.padding(top = if (compact) 20.dp else 28.dp, bottom = 20.dp))
                                 }
@@ -152,13 +152,38 @@ fun PlayerScreen(state: AppState, player: PlaybackSnapshot, vm: LiltViewModel, o
             }
         }
     }
-    if (showQuality) ChoiceSheet("在线播放音质", QualityOptions, state.quality, { showQuality = false }, dark = true, backdrop = cover) {
-        vm.setQuality(it); showQuality = false; vm.notify("将在下一首歌曲生效")
-    }
+    if (showQuality) PlaybackQualitySheet(state, player, vm, dark = true, backdrop = cover) { showQuality = false }
 }
 
 val QualityOptions = listOf("standard" to "标准", "hq" to "高品质 HQ", "lossless" to "无损 SQ")
-private fun qualityChip(quality: String) = when (quality) { "hq" -> "HQ"; "lossless" -> "SQ"; else -> "标准" }
+
+internal fun PlaybackSnapshot.playingQualityLabel(state: AppState, compact: Boolean = false): String {
+    val quality = if (state.preview) state.quality else playingQuality?.actual
+    val label = QualityOptions.firstOrNull { it.first == quality }?.second ?: return when {
+        playingQuality?.local == true -> "本地"
+        compact -> "音质"
+        else -> "待确认"
+    }
+    if (!compact) return label
+    return when (quality) { "hq" -> "HQ"; "lossless" -> "SQ"; else -> label }
+}
+
+@Composable
+internal fun PlaybackQualitySheet(state: AppState, player: PlaybackSnapshot, vm: LiltViewModel,
+                                  dark: Boolean, backdrop: String, onDismiss: () -> Unit) {
+    val current = player.playingQuality
+    val label = player.playingQualityLabel(state, compact = true)
+    val subtitle = when {
+        current?.downgraded == true -> "当前歌曲可用音质为 $label，已自动降级"
+        current?.local == true -> if (current.actual.isBlank()) "正在播放本地文件" else "正在播放本地文件 · $label"
+        current != null && current.actual.isNotBlank() -> "当前播放音质为 $label"
+        else -> null
+    }
+    ChoiceSheet("首选在线播放音质", QualityOptions, state.quality, onDismiss, dark, backdrop, subtitle) {
+        if (it != state.quality) vm.setQuality(it)
+        onDismiss()
+    }
+}
 
 @Composable
 private fun Grabber(onDrag: (Float) -> Unit, onDragStopped: (Float) -> Unit, onClose: () -> Unit) {
@@ -194,7 +219,7 @@ private fun WidePlayerContent(state: AppState, player: PlaybackSnapshot, vm: Lil
                     TrackHeading(title, listOf(artist, album).filter { it.isNotBlank() }.joinToString(" — "),
                         song?.mid in state.liked, state.likeBusy, { vm.toggleLike() }, { song?.let(onMore) })
                     PlayerProgress(player, state.preview, vm.playback::seekTo, Modifier.padding(top = 16.dp),
-                        qualityChip(state.quality), onQuality)
+                        player.playingQualityLabel(state, compact = true), onQuality)
                     TransportControls(player, vm, prevNext = 36.dp, pause = 46.dp)
                 }
                 PlayerPanel.Lyrics -> {
@@ -355,7 +380,9 @@ private fun PlayerProgress(player: PlaybackSnapshot, preview: Boolean, onSeek: (
             Text(formatTime(shown), Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 color = Color.White.copy(alpha = .6f))
             if (quality != null) Box(Modifier.sizeIn(minWidth = 56.dp, minHeight = 48.dp).clip(RoundedCornerShape(8.dp))
-                .quietClickable(onClick = onQuality).semantics { contentDescription = "在线播放音质：$quality" },
+                .quietClickable(onClick = onQuality).semantics {
+                    contentDescription = if (quality == "音质") "选择在线播放音质" else "播放音质：$quality"
+                },
                 contentAlignment = Alignment.Center) {
                 Row(Modifier.background(Color.White.copy(alpha = .12f), RoundedCornerShape(5.dp))
                 .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,

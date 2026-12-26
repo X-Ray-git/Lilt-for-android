@@ -17,7 +17,7 @@ internal object AudioCacheKey {
     private fun decode(value: String) = URLDecoder.decode(value, Charsets.UTF_8.name())
 }
 
-/** Online playback always uses the requested quality; only offline playback may substitute. */
+/** Online selection checks one exact cache key at a time. Offline playback accepts any complete track. */
 internal fun selectCachedQuality(requested: String, complete: Set<String>, online: Boolean): String? {
     if (online) return requested
     if (requested in complete) return requested

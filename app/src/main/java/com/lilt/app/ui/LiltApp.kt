@@ -238,7 +238,7 @@ fun LiltApp(vm: LiltViewModel) {
         is SongMenu.Actions -> {
             val song = current.song
             SongSheet(song, fromPlayer = state.playerOpen, backdrop = backdrop, liked = song.mid in state.liked,
-                qualityLabel = qualityLabel(state.quality), sleepLabel = sleepLabel(state.sleepAt),
+                qualityLabel = player.playingQualityLabel(state), sleepLabel = sleepLabel(state.sleepAt),
                 onDismiss = { menu = null },
                 onPlayNext = { vm.playNext(song); menu = null },
                 onAddToPlaylist = {
@@ -286,9 +286,7 @@ fun LiltApp(vm: LiltViewModel) {
             onConfirm = { menu = null; vm.deleteLocal(current.song) }, destructive = true) {
             Text("歌词和封面会一并删除")
         }
-        SongMenu.Quality -> ChoiceSheet("在线播放音质", QualityOptions, state.quality, { menu = null }, dark, backdrop) {
-            vm.setQuality(it); menu = null; vm.notify("将在下一首歌曲生效")
-        }
+        SongMenu.Quality -> PlaybackQualitySheet(state, player, vm, dark, backdrop) { menu = null }
         SongMenu.Sleep -> ChoiceSheet("睡眠定时", SleepOptions, "", { menu = null }, dark, backdrop) {
             vm.setSleepTimer(it.toInt()); menu = null
         }
