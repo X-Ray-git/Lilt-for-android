@@ -36,7 +36,12 @@
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="androidx.media3.session.MediaLibraryService" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.media.browse.MediaBrowserService" />
+                <!-- OriginOS discovers cooperating players through this action. -->
+                <action android:name="com.vivo.musicwidgetmix.support.service" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
         <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">

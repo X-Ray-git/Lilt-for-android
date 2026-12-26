@@ -140,7 +140,7 @@ class LiltPlaybackService : MediaLibraryService() {
         val controls = NotificationControls(this, player, app.repository, scope, app.widgets::onFavorite) { item ->
             TrackMediaItem.song(item) ?: item.localConfiguration?.uri?.let(::songFromUri)
         }
-        val callback = QueueCommands(exo, controls.wrap(requireNotNull(archive).callback))
+        val callback = PlaybackSessionCallback(requireNotNull(archive), controls, QueueCommands(exo))
         session = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(activity)
             .setMediaButtonPreferences(controls.buttons())

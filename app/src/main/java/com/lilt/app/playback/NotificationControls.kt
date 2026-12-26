@@ -7,7 +7,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
-import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
@@ -68,35 +67,8 @@ internal class NotificationControls(
 
     fun buttons(): List<CommandButton> = listOfNotNull(modeButton(), likeButton())
 
-    /** Adds the two commands to every controller; the notification is the one that shows them. */
-    fun wrap(callback: MediaLibrarySession.Callback): MediaLibrarySession.Callback =
-        object : MediaLibrarySession.Callback by callback {
-            override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                val base = callback.onConnect(session, controller)
-                if (!base.isAccepted) return base
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailableSessionCommands(base.availableSessionCommands.buildUpon().add(MODE).add(LIKE).build())
-                    .setAvailablePlayerCommands(base.availablePlayerCommands)
-                    .build()
-            }
-
-            override fun onCustomCommand(
-                session: MediaSession,
-                controller: MediaSession.ControllerInfo,
-                customCommand: SessionCommand,
-                args: Bundle,
-            ): ListenableFuture<SessionResult> {
-                when (customCommand.customAction) {
-                    MODE.customAction -> cycleMode()
-                    LIKE.customAction -> return toggleLike(args)
-                    else -> return callback.onCustomCommand(session, controller, customCommand, args)
-                }
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            }
-        }
-
     /** 列表循环, then 随机播放, then 单曲循环, matching the queue's three icons. */
-    private fun cycleMode() {
+    fun cycleMode() {
         when {
             player.repeatMode == Player.REPEAT_MODE_ONE -> {
                 player.shuffleModeEnabled = false
@@ -110,7 +82,7 @@ internal class NotificationControls(
         }
     }
 
-    private fun toggleLike(args: Bundle): ListenableFuture<SessionResult> {
+    fun toggleLike(args: Bundle): ListenableFuture<SessionResult> {
         val item = player.currentMediaItem
         val song = item?.let(songOf)
         // A stale widget tap must never favorite the next song. A cold service may still be
@@ -204,7 +176,7 @@ internal class NotificationControls(
     }
 
     companion object {
-        private val MODE = SessionCommand("com.lilt.playback.MODE", Bundle.EMPTY)
+        val MODE = SessionCommand("com.lilt.playback.MODE", Bundle.EMPTY)
         val LIKE = SessionCommand("com.lilt.playback.LIKE", Bundle.EMPTY)
         const val EXPECTED_MID = "expected_mid"
         const val TARGET_LIKED = "target_liked"
