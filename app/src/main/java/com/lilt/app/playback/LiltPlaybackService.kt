@@ -80,7 +80,7 @@ class LiltPlaybackService : MediaLibraryService() {
                 ::preferredQuality, ::autoFallback, { uri, quality ->
                     // Only invoked on a loader or prefetch thread.
                     Uri.parse(runBlocking { app.repository.songUrl(songFromUri(uri), quality, strictQuality = true) })
-                }, reports::opened, reports::failed)
+                }, reports::opened, reports::failed, reports::tryingLower)
         }
         val routing = RoutingDataSource.Factory(DataSource.Factory(onlineAudio), plain, downloads::uri) { key ->
             reports.opened(key, PlayingQuality(preferredQuality(), "", local = true))

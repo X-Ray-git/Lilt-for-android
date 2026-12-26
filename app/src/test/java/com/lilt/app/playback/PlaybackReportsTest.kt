@@ -26,6 +26,22 @@ class PlaybackReportsTest {
         assertFalse(playbackFailure(QualityUnavailableException(true)).message.contains("重新登录"))
     }
 
+    @Test fun perQualityLogsShowWhichAttemptFailedAndAvoidGuessingLoginExpiry() = runBlocking<Unit> {
+        val log = DiagnosticLog(folder.root)
+        val reports = PlaybackReports(log)
+        reports.tryingLower(QualityUnavailableException(true, "lossless", 104003))
+        reports.tryingLower(QualityUnavailableException(true, "hq", 104003))
+        reports.failed("test", "standard", QualityUnavailableException(true, "standard", 104003))
+        val lines = log.read().lines()
+        assertEquals(3, lines.size)
+        assertTrue(lines.first().endsWith("当前音质不可用，尝试下一档，服务码 104003，请求音质 无损 SQ"))
+        assertTrue(lines[1].endsWith("请求音质 高品质 HQ"))
+        assertTrue(lines.last().endsWith("播放权限不足，服务码 104003，请求音质 标准"))
+        assertFalse(reports["test"]!!.failure!!.contains("登录"))
+        assertEquals(DiagnosticEvent.PLAYBACK_ACCESS_DENIED,
+            playbackFailure(MusicApiException("Failed RPC", 104003)).event)
+    }
+
     @Test fun unrelatedEntriesAndFailedAttemptsDoNotOverwriteThePlayingItem() = runBlocking<Unit> {
         val log = DiagnosticLog(folder.root)
         val reports = PlaybackReports(log)

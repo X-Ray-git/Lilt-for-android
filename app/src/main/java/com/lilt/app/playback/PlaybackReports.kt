@@ -9,6 +9,7 @@ import com.lilt.app.data.DiagnosticEvent
 import com.lilt.app.data.DiagnosticLog
 import com.lilt.app.data.MusicApiException
 import com.lilt.app.data.QualityUnavailableException
+import com.lilt.app.data.StreamQuality
 import java.io.IOException
 
 internal data class PlaybackFailure(val event: DiagnosticEvent, val message: String, val code: Int? = null)
@@ -23,13 +24,15 @@ internal fun playbackFailure(error: Throwable): PlaybackFailure {
             PlaybackFailure(DiagnosticEvent.PLAYBACK_LOGIN_REQUIRED, "登录状态已失效，请重新登录后播放", code)
         http != null && (code == 401 || code == 403) ->
             PlaybackFailure(DiagnosticEvent.PLAYBACK_ACCESS_DENIED, "播放地址被拒绝或已失效，点按播放重试", code)
-        code == 401 || code == 403 ->
+        code == 401 || code == 403 || code == StreamQuality.TRACK_QUALITY_REFUSED ->
             PlaybackFailure(DiagnosticEvent.PLAYBACK_ACCESS_DENIED, "播放请求被拒绝，请检查歌曲授权或会员权益", code)
         error is QualityUnavailableException -> when {
             error.quality != "standard" -> PlaybackFailure(DiagnosticEvent.PLAYBACK_QUALITY_UNAVAILABLE,
                 "当前音质暂无播放链接，请更换音质或开启自动降级", error.code)
             !error.signedIn -> PlaybackFailure(DiagnosticEvent.PLAYBACK_LOGIN_REQUIRED,
                 "暂无可用播放链接，请先登录 QQ 音乐后重试", error.code)
+            error.code == StreamQuality.TRACK_QUALITY_REFUSED -> PlaybackFailure(DiagnosticEvent.PLAYBACK_ACCESS_DENIED,
+                "QQ 音乐未提供可播放的音质，请检查歌曲授权或会员权益", error.code)
             else -> PlaybackFailure(DiagnosticEvent.PLAYBACK_QUALITY_UNAVAILABLE,
                 "暂无可用音质，请检查歌曲授权或会员权益", error.code)
         }
@@ -46,7 +49,8 @@ internal class PlaybackLoadPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         if (error is QualityUnavailableException ||
-            error is MusicApiException && (error.loginRejected || error.serviceCode == 401 || error.serviceCode == 403) ||
+            error is MusicApiException && (error.loginRejected || error.serviceCode == 401 ||
+                error.serviceCode == 403 || error.serviceCode == StreamQuality.TRACK_QUALITY_REFUSED) ||
             error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(401, 403))
             return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
@@ -77,9 +81,13 @@ internal class PlaybackReports(private val diagnostics: DiagnosticLog) {
         )
     }
 
-    fun failed(key: String?, requested: String, error: Throwable, quality: PlayingQuality? = null) {
+    fun tryingLower(missing: QualityUnavailableException) {
+        diagnostics.playback(DiagnosticEvent.PLAYBACK_TRY_LOWER, missing.quality, code = missing.code)
+    }
+
+    fun failed(key: String?, attempted: String, error: Throwable, quality: PlayingQuality? = null) {
         val failure = playbackFailure(error)
         put(key, Result(quality, failure.message))
-        diagnostics.playback(failure.event, requested, quality?.actual, failure.code)
+        diagnostics.playback(failure.event, attempted, quality?.actual, failure.code)
     }
 }

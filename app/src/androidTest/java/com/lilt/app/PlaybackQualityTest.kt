@@ -15,7 +15,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lilt.app.data.MusicApiException
 import com.lilt.app.data.QualityUnavailableException
+import com.lilt.app.data.StreamQuality
 import com.lilt.app.playback.AudioCache
 import com.lilt.app.playback.AudioCacheKey
 import com.lilt.app.playback.PlaybackAudioSource
@@ -28,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -71,10 +75,9 @@ class PlaybackQualityTest {
         seedPrefix(sq, prefix)
         val attempts = mutableListOf<String>()
         var sqAvailable = false
-        val source = sources { _, quality ->
+        val source = sources { uri, quality ->
             attempts += quality
-            if (quality == "lossless" && !sqAvailable) throw QualityUnavailableException(signedIn = true, quality = quality)
-            file
+            fixtureLink(uri, quality, if (quality == "lossless" && !sqAvailable) 104003 else 0)
         }.createDataSource()
 
         assertArrayEquals(wav, source.readFixture())
@@ -97,19 +100,34 @@ class PlaybackQualityTest {
     @Test fun disablingFallbackOrTimingOutStopsAtTheRequestedQuality() {
         for (enabled in listOf(false, true)) {
             val attempts = mutableListOf<String>()
-            val source = sources(enabled) { _, quality ->
+            val source = sources(enabled) { uri, quality ->
                 attempts += quality
-                if (quality == "lossless") {
-                    if (enabled) throw SocketTimeoutException("fixture")
-                    throw QualityUnavailableException(signedIn = true, quality = quality)
-                }
-                file
+                if (enabled) throw SocketTimeoutException("fixture")
+                fixtureLink(uri, quality, if (quality == "lossless") 104003 else 0)
             }.createDataSource()
             val failure = runCatching { source.readFixture() }.exceptionOrNull()
             assertNotNull(failure)
             if (enabled) assertTrue(failure is SocketTimeoutException)
+            else assertEquals(104003, (failure as QualityUnavailableException).code)
             assertEquals(listOf("lossless"), attempts)
             assertTrue(levels.isEmpty())
+        }
+    }
+
+    @Test fun accessDenialsAndTopLevelErrorsNeverTriggerLowerQualityRequests() {
+        for (code in listOf(401, 403, 104003)) {
+            val attempts = mutableListOf<String>()
+            val source = sources { uri, quality ->
+                attempts += quality
+                // A failed RPC throws before per-track results are parsed, even for the same code.
+                if (code == 104003) throw MusicApiException("RPC rejected", code)
+                fixtureLink(uri, quality, code)
+            }.createDataSource()
+            val failure = runCatching { source.readFixture() }.exceptionOrNull()
+            assertEquals(code, (failure as MusicApiException).serviceCode)
+            assertEquals(listOf("lossless"), attempts)
+            assertTrue(levels.isEmpty())
+            assertTrue(audio.cache.keys.isEmpty())
         }
     }
 
@@ -121,7 +139,8 @@ class PlaybackQualityTest {
                 if (quality != "standard") throw QualityUnavailableException(signedIn = true, quality = quality)
                 file
             },
-            onQuality = { _, _ -> fail("Prefetch changed the playing quality") })
+            onQuality = { _, _ -> fail("Prefetch changed the playing quality") },
+            onTryLower = { fail("Prefetch published a playback event") })
         val spec = DataSpec.Builder().setUri("lilt://song/next?quality=lossless").setKey("two").build()
         val selected = source.select(spec, "lossless")
         CacheWriter(selected.source, selected.spec, null, null).cache()
@@ -131,11 +150,27 @@ class PlaybackQualityTest {
         assertEquals("standard", audio.cachedQuality("next", "lossless", false))
     }
 
+    @Test fun networkFailureOnHqAfterRefusedSqIsReportedAtHq() {
+        val skipped = mutableListOf<String>()
+        var failureQuality: String? = null
+        val source = PlaybackAudioSource(audio, FileDataSource.Factory(), { true }, { "lossless" }, { true },
+            resolve = { uri, quality ->
+                if (quality == "hq") throw SocketTimeoutException("fixture")
+                fixtureLink(uri, quality, 104003)
+            },
+            onFailure = { _, quality, _, _ -> failureQuality = quality },
+            onTryLower = { skipped += it.quality })
+        val failure = runCatching { source.readFixture() }.exceptionOrNull()
+        assertTrue(failure is SocketTimeoutException)
+        assertEquals(listOf("lossless"), skipped)
+        assertEquals("hq", failureQuality)
+    }
+
     @Test fun playerDoesNotRepeatAnExhaustedQualityLadder() = runBlocking<Unit>(Dispatchers.Main) {
         val attempts = mutableListOf<String>()
-        val factory = sources { _, quality ->
+        val factory = sources { uri, quality ->
             attempts.add(quality)
-            throw QualityUnavailableException(true, quality)
+            fixtureLink(uri, quality, 104003)
         }
         val player = ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(factory)
             .setLoadErrorHandlingPolicy(PlaybackLoadPolicy())).build()
@@ -145,6 +180,12 @@ class PlaybackQualityTest {
             player.prepare()
             withTimeout(8_000) { while (player.playerError == null) delay(50) }
             assertEquals(listOf("lossless", "hq", "standard"), attempts)
+            val failure = generateSequence<Throwable>(player.playerError) { it.cause }
+                .filterIsInstance<QualityUnavailableException>().first()
+            assertEquals(104003, failure.code)
+            assertEquals("standard", failure.quality)
+            assertTrue(failure.signedIn)
+            assertTrue(audio.cache.keys.isEmpty())
             assertTrue(levels.isEmpty())
         } finally { player.release() }
     }
@@ -161,9 +202,7 @@ class PlaybackQualityTest {
 
     @Test fun playerSeeksAndRetriesThePreferredQualityOnTheNextItem() = runBlocking<Unit>(Dispatchers.Main) {
         val factory = sources { uri, quality ->
-            if (uri.lastPathSegment == "first" && quality == "lossless")
-                throw QualityUnavailableException(signedIn = true, quality = quality)
-            file
+            fixtureLink(uri, quality, if (uri.lastPathSegment == "first" && quality == "lossless") 104003 else 0)
         }
         val player = ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build()
         try {
@@ -191,6 +230,14 @@ class PlaybackQualityTest {
             playerError?.let { throw it }
             delay(30)
         }
+    }
+
+    private fun fixtureLink(uri: Uri, quality: String, result: Int): Uri {
+        val mid = requireNotNull(uri.lastPathSegment)
+        val item = JSONObject().put("songmid", mid).put("result", result)
+            .put("purl", if (result == 0) file.toString() else "")
+        val data = JSONObject().put("midurlinfo", JSONArray().put(item))
+        return Uri.parse(StreamQuality.playbackPath(data, mid, quality, signedIn = true))
     }
 
     private fun sources(enabled: Boolean = true, resolve: (Uri, String) -> Uri): DataSource.Factory {

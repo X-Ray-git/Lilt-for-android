@@ -38,6 +38,7 @@ enum class DiagnosticEvent(internal val label: String) {
     SIGNED_OUT("已主动退出登录"),
     SESSION_SAVE_FAILED("保存本地登录状态失败"),
     PLAYBACK_FALLBACK("已降低音质播放"),
+    PLAYBACK_TRY_LOWER("当前音质不可用，尝试下一档"),
     PLAYBACK_QUALITY_UNAVAILABLE("所选音质不可用"),
     PLAYBACK_LOGIN_REQUIRED("播放需要登录"),
     PLAYBACK_ACCESS_DENIED("播放权限不足"),

@@ -40,6 +40,22 @@ class StreamQualityTest {
         assertEquals("best", StreamQuality.playbackPath(valid, "test", "lossless", false))
     }
 
+    @Test fun perFile104003DoesNotAcceptTheRefusedUrlOrInvalidateLogin() {
+        for (entry in listOf(
+            """{"songmid":"test","result":104003,"purl":""}""",
+            """{"songmid":"test","result":"104003"}""",
+            """{"songmid":"test","result":104003,"purl":"must-not-be-used"}""",
+        )) {
+            val data = JSONObject("""{"midurlinfo":[$entry]}""")
+            val error = assertThrows(QualityUnavailableException::class.java) {
+                StreamQuality.playbackPath(data, "test", "hq", signedIn = true)
+            }
+            assertEquals(104003, error.code)
+            assertEquals("hq", error.quality)
+            assertEquals(true, error.signedIn)
+        }
+    }
+
     @Test fun lowerQualityFilenamesCannotBeCachedUnderThePreferredKey() {
         val response = JSONObject("""{"midurlinfo":[{"songmid":"test","purl":"M800testfile.mp3"}]}""")
         assertThrows(QualityUnavailableException::class.java) {
@@ -51,6 +67,8 @@ class StreamQualityTest {
     @Test fun malformedUnrelatedAndDeniedRepliesAreNotQualityFallbackSignals() {
         for (reply in listOf("{}", """{"midurlinfo":[]}""", """{"midurlinfo":[{}]}""",
             """{"midurlinfo":[{"songmid":"other","purl":""}]}""",
+            """{"midurlinfo":[{"songmid":"other","purl":"","result":104003}]}""",
+            """{"midurlinfo":[{"songmid":"test","purl":"","result":104013}]}""",
             """{"midurlinfo":[{"songmid":"test","purl":"","result":500}]}""",
             """{"midurlinfo":[{"songmid":"test","purl":"unexpected","result":403}]}""",
             """{"midurlinfo":[{"songmid":"test","result":0}]}""",
