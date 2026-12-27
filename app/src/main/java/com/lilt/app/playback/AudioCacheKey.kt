@@ -37,6 +37,12 @@ internal fun fullyCached(length: Long, spans: List<Pair<Long, Long>>): Boolean {
     return false
 }
 
-/** Bounded fallback even when repeat-one/all is enabled and every song is unavailable. */
-internal fun nextPlayableIndex(order: List<Int>, current: Int, playable: (Int) -> Boolean): Int? =
-    order.dropWhile { it != current }.drop(1).plus(order.takeWhile { it != current }).firstOrNull(playable)
+internal data class OfflineSkip(val skipped: List<Int>, val next: Int)
+
+/** One pass in the actual queue order. If playback must stop, nothing was skipped. */
+internal fun offlineSkip(order: List<Int>, current: Int, playable: (Int) -> Boolean): OfflineSkip? {
+    if (current !in order) return null
+    val pass = startAtCurrent(order, current)
+    val target = (1 until pass.size).firstOrNull { playable(pass[it]) } ?: return null
+    return OfflineSkip(pass.subList(0, target), pass[target])
+}

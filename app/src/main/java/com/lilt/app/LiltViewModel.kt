@@ -26,7 +26,7 @@ import org.json.JSONObject
 
 /** Charts print their names on their covers; recommendations browse densely; a user's own collections stay a list. */
 enum class CollectionLayout { List, Covers, Compact }
-enum class Destination { Home, Search, Library, Settings, Diagnostics, Login, Playlist, Playlists, Albums, Purchased, Local, Square }
+enum class Destination { Home, Search, Library, Settings, Diagnostics, SkipHistory, Login, Playlist, Playlists, Albums, Purchased, Local, Square }
 enum class PlayerPanel { Artwork, Lyrics, Queue }
 enum class PurchasedTab(val label: String) { Albums("专辑"), Songs("单曲") }
 enum class WidgetTapAction(val label: String) {
@@ -137,6 +137,7 @@ data class AppState(
 class LiltViewModel(application: Application, designPreview: Boolean = false) : AndroidViewModel(application) {
     private val app = application as LiltApplication
     val diagnostics get() = app.diagnostics
+    internal val skipHistory get() = app.skipHistory
     val repository by lazy { app.repository }
     val playback = PlaybackConnection(application)
     val player = playback.state

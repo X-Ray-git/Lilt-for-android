@@ -40,6 +40,51 @@ class StreamQualityTest {
         assertEquals("best", StreamQuality.playbackPath(valid, "test", "lossless", false))
     }
 
+    @Test fun skippedTrackIncludesTheExactResultsInOrderWithoutAnyLinks() {
+        val lower = mutableListOf<String>()
+        val error = assertThrows(QualityUnavailableException::class.java) {
+            StreamQuality.selectPlayback("lossless", true, { _, next -> lower += next }) { quality ->
+                val item = when (quality) {
+                    "lossless" -> """{"songmid":"test","result":104003,"purl":"secret"}"""
+                    "hq" -> """{"songmid":"test","result":0,"purl":"M500testfile.mp3"}"""
+                    else -> """{"songmid":"test","result":12,"purl":""}"""
+                }
+                StreamQuality.playbackPath(JSONObject("""{"midurlinfo":[$item]}"""), "test", quality, true)
+            }
+        }
+        assertEquals(listOf("hq", "standard"), lower)
+        assertEquals("standard", error.quality)
+        assertEquals(12, error.code)
+        assertEquals(listOf(
+            SkipAttempt("lossless", 104003, SkipReason.REFUSED),
+            SkipAttempt("hq", 0, SkipReason.MISMATCH),
+            SkipAttempt("standard", 12, SkipReason.EMPTY),
+        ), error.attempts)
+    }
+
+    @Test fun separateLoadsDoNotInheritEarlierFailuresOrUntriedQualities() {
+        val played = StreamQuality.selectPlayback("lossless", true, { _, _ -> }) { quality ->
+            if (quality == "lossless") throw QualityUnavailableException(true, quality, 104003)
+            quality
+        }
+        assertEquals("hq", played)
+        val error = assertThrows(QualityUnavailableException::class.java) {
+            StreamQuality.selectPlayback<String>("standard", true, { _, _ -> error("unexpected downgrade") }) {
+                throw QualityUnavailableException(true, it)
+            }
+        }
+        assertEquals(listOf(SkipAttempt("standard", null, SkipReason.EMPTY)), error.attempts)
+    }
+
+    @Test fun transportFailureIsNotTransformedIntoAnUnavailableSong() {
+        assertThrows(java.net.SocketTimeoutException::class.java) {
+            StreamQuality.selectPlayback<String>("hq", true, { _, _ -> }) {
+                if (it == "hq") throw QualityUnavailableException(true, it, 104003)
+                throw java.net.SocketTimeoutException()
+            }
+        }
+    }
+
     @Test fun perFile104003DoesNotAcceptTheRefusedUrlOrInvalidateLogin() {
         for (entry in listOf(
             """{"songmid":"test","result":104003,"purl":""}""",

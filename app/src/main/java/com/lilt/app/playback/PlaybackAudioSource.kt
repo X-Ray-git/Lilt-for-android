@@ -82,19 +82,11 @@ internal class PlaybackAudioSource(
             return selection(spec, mid, PlayingQuality(requested, cached), false)
         }
         // A non-zero byte offset is meaningful only in the original format.
-        val order = StreamQuality.playbackOrder(requested, autoFallback() && spec.position == 0L)
-        for ((index, candidate) in order.withIndex()) {
+        return StreamQuality.selectPlayback(requested, autoFallback() && spec.position == 0L, onSkip) { candidate ->
             val quality = PlayingQuality(requested, candidate, downgraded = candidate != requested)
-            if (audio.cachedQuality(mid, candidate, false) == candidate) return selection(spec, mid, quality, true)
-            try {
-                val link = resolve(spec.uri, candidate)
-                return selection(spec, mid, quality, true, link)
-            } catch (missing: QualityUnavailableException) {
-                val next = order.getOrNull(index + 1) ?: throw missing
-                onSkip(missing, next)
-            }
+            val cached = audio.cachedQuality(mid, candidate, false) == candidate
+            selection(spec, mid, quality, true, if (cached) null else resolve(spec.uri, candidate))
         }
-        error("Empty playback order")
     }
 
     private fun selection(

@@ -4,6 +4,17 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import com.lilt.app.data.QualityUnavailableException
+import com.lilt.app.data.SkipAction
+import com.lilt.app.data.SkipAttempt
+import com.lilt.app.data.SkipRecord
+
+/** The queue's mediaId is the song MID. Never persist its URI, extras or the exception text. */
+internal fun MediaItem.skipRecord(
+    action: SkipAction, attempts: List<SkipAttempt> = emptyList(), time: Long = System.currentTimeMillis(),
+) = SkipRecord(
+    time, mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
+    mediaId, action, attempts,
+)
 
 /** One run starts at a natural transition. Only our own seek can extend it. */
 internal class AutoSkipSequence {
@@ -55,6 +66,7 @@ internal class AutoSkipSequence {
 internal class UnavailableTrackSkipper(
     private val player: Player,
     private val enabled: () -> Boolean,
+    private val record: (List<SkipRecord>) -> Unit,
     private val notify: (String) -> Unit,
 ) : Player.Listener {
     private val sequence = AutoSkipSequence()
@@ -80,19 +92,24 @@ internal class UnavailableTrackSkipper(
         // Media3 computes this index from the current shuffle order, repeat mode and queue edits.
         val next = player.nextMediaItemIndex
         val nextKey = if (next == C.INDEX_UNSET) null else TrackMediaItem.queueKey(player.getMediaItemAt(next), next)
+        val missing = error.cause as? QualityUnavailableException
         val decision = sequence.failure(
-            TrackMediaItem.queueKey(item, player.currentMediaItemIndex), nextKey, error.cause,
+            TrackMediaItem.queueKey(item, player.currentMediaItemIndex), nextKey, missing,
             enabled(), player.playWhenReady, player.repeatMode,
         )
-        if (decision == AutoSkipSequence.Decision.Skip) {
-            val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
-            player.seekToDefaultPosition(next)
-            player.prepare()
-            notify(if (title == null) "当前歌曲暂时无法播放，已跳过" else "《$title》暂时无法播放，已跳过")
-        } else {
+        if (decision != AutoSkipSequence.Decision.Skip) {
             // Leave the failed item and error intact for an explicit retry.
             player.pause()
-            if (decision == AutoSkipSequence.Decision.Limit) notify("连续 3 首歌曲无法播放，已暂停")
+            if (decision == AutoSkipSequence.Decision.Limit && missing != null) {
+                record(listOf(item.skipRecord(SkipAction.LIMIT, missing.attempts)))
+                notify("连续 3 首歌曲无法播放，已暂停")
+            }
+            return
         }
+        val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+        player.seekToDefaultPosition(next)
+        if (missing != null) record(listOf(item.skipRecord(SkipAction.SKIP, missing.attempts)))
+        player.prepare()
+        notify(if (title == null) "当前歌曲暂时无法播放，已跳过" else "《$title》暂时无法播放，已跳过")
     }
 }

@@ -201,6 +201,7 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
     val context = LocalContext.current
     val update by vm.update.collectAsStateWithLifecycle()
     val diagnosticsEnabled by vm.diagnostics.enabled.collectAsStateWithLifecycle()
+    val skipHistoryEnabled by vm.skipHistory.enabled.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshCacheUsage() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = topPadding(8.dp)).navigationBarsPadding()
         .padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -231,6 +232,9 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
             RowDivider()
             SettingsToggleRow(Glyph.PlayNext, "自动跳过无法播放的歌曲", state.autoSkipUnavailable,
                 "仅在自动播放时生效，连续 3 首无法播放时暂停", vm::setAutoSkipUnavailable)
+            RowDivider()
+            SettingRow(Glyph.Clock, "自动跳过记录", if (skipHistoryEnabled) "记录已开启" else "记录已关闭",
+                onClick = { vm.navigate(Destination.SkipHistory) })
             RowDivider()
             SettingsChoiceRow(Glyph.Download, "下载音质", QualityOptions, state.downloadQuality, vm::setDownloadQuality)
             RowDivider()

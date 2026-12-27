@@ -17,6 +17,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lilt.app.data.MusicApiException
 import com.lilt.app.data.QualityUnavailableException
+import com.lilt.app.data.SkipAction
+import com.lilt.app.data.SkipAttempt
+import com.lilt.app.data.SkipReason
+import com.lilt.app.data.SkipRecord
 import com.lilt.app.data.StreamQuality
 import com.lilt.app.playback.AudioCache
 import com.lilt.app.playback.AudioCacheKey
@@ -227,41 +231,53 @@ class PlaybackQualityTest {
     }
 
     @Test fun automaticTransitionSkipsAnUnavailableTrackButSelectingItKeepsTheError() =
-        withUnavailableTracks("missing-1") { player, messages ->
+        withUnavailableTracks("missing-1") { player, messages, history ->
             // An intermediate playerError can be visible until the listener prepares the next item.
             withTimeout(10_000) {
                 while (player.currentMediaItemIndex != 2 || !player.isPlaying || player.currentPosition < 100) delay(30)
             }
             assertTrue(messages.single().contains("missing-1"))
             assertNull(player.playerError)
+            val entry = history.single()
+            assertEquals(SkipAction.SKIP, entry.action)
+            assertEquals("missing-1", entry.mid)
+            assertEquals("missing-1", entry.title)
+            assertEquals("Fixture", entry.artist)
+            assertEquals(listOf("lossless", "hq", "standard").map {
+                SkipAttempt(it, 104003, SkipReason.REFUSED)
+            }, entry.attempts)
 
             player.seekToDefaultPosition(1)
             withTimeout(8_000) { while (player.playerError == null) delay(30) }
             assertEquals(1, player.currentMediaItemIndex)
             assertEquals(1, messages.size)
+            assertEquals(1, history.size)
         }
 
     @Test fun threeConsecutiveUnavailableTracksStopBeforeTheNextPlayableTrack() =
-        withUnavailableTracks("missing-1", "missing-2", "missing-3") { player, _ ->
+        withUnavailableTracks("missing-1", "missing-2", "missing-3") { player, _, history ->
             withTimeout(10_000) {
                 while (player.currentMediaItemIndex != 3 || player.playerError == null || player.playWhenReady) delay(30)
             }
             assertEquals("missing-3", player.currentMediaItem?.mediaId)
             assertFalse(player.isPlaying)
+            assertEquals(listOf("missing-1", "missing-2", "missing-3"), history.map { it.mid })
+            assertEquals(listOf(SkipAction.SKIP, SkipAction.SKIP, SkipAction.LIMIT), history.map { it.action })
         }
 
     private fun withUnavailableTracks(
         vararg missing: String,
-        check: suspend (ExoPlayer, List<String>) -> Unit,
+        check: suspend (ExoPlayer, List<String>, List<SkipRecord>) -> Unit,
     ) = runBlocking<Unit>(Dispatchers.Main) {
         val messages = mutableListOf<String>()
+        val history = mutableListOf<SkipRecord>()
         val factory = sources { uri, quality ->
             fixtureLink(uri, quality, if (requireNotNull(uri.lastPathSegment) in missing) 104003 else 0)
         }
         val player = ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(factory)
             .setLoadErrorHandlingPolicy(PlaybackLoadPolicy())).build()
         try {
-            player.addListener(UnavailableTrackSkipper(player, { true }) { messages.add(it) })
+            player.addListener(UnavailableTrackSkipper(player, { true }, { history.addAll(it) }) { messages.add(it) })
             player.setMediaItems(listOf("first", *missing, "last").map { mid ->
                 TrackMediaItem.toMediaItem(ResolvedTrack(mid, mid, "Fixture", url = "lilt://song/$mid"))
             })
@@ -269,9 +285,10 @@ class PlaybackQualityTest {
             player.play()
             player.awaitPlaying(0, 100)
             assertTrue(messages.isEmpty())
+            assertTrue(history.isEmpty())
             // Seek inside the good track so ExoPlayer itself performs the cross-track transition.
             player.seekTo(player.duration - 600)
-            check(player, messages)
+            check(player, messages, history)
         } finally { player.release() }
     }
 

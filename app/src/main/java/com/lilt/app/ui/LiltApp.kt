@@ -103,7 +103,7 @@ fun LiltApp(vm: LiltViewModel) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Radix.Black)) {
             val expanded = maxWidth >= 700.dp
             val standalone = state.destination == Destination.Settings || state.destination == Destination.Diagnostics ||
-                state.destination == Destination.Login
+                state.destination == Destination.SkipHistory || state.destination == Destination.Login
             val showMini = player.current != null || state.preview
             Row(Modifier.fillMaxSize().recedeBehindPlayer(playerPosition).background(MaterialTheme.colorScheme.background)) {
                 if (expanded && !standalone) {
@@ -158,6 +158,7 @@ fun LiltApp(vm: LiltViewModel) {
                                     Destination.Library -> LibraryScreen(state, profile, vm, bottomPadding)
                                     Destination.Settings -> SettingsScreen(state, profile, vm)
                                     Destination.Diagnostics -> DiagnosticsScreen(vm)
+                                    Destination.SkipHistory -> SkipHistoryScreen(vm)
                                     Destination.Login -> LoginScreen(state, vm)
                                     Destination.Playlist -> PlaylistScreen(state, vm, bottomPadding, onMore)
                                     Destination.Playlists -> PlaylistCollectionScreen(state, vm, bottomPadding)

@@ -35,10 +35,18 @@ class AudioCacheKeyTest {
     }
 
     @Test fun skippingVisitsEachOtherItemAtMostOnce() {
-        assertNull(nextPlayableIndex(listOf(0, 1, 2), 1) { false })
-        assertEquals(2, nextPlayableIndex(listOf(0, 1, 2), 1) { it == 2 })
-        assertEquals(0, nextPlayableIndex(listOf(0, 1, 2), 2) { it == 0 })
-        assertNull(nextPlayableIndex(listOf(0), 0) { true })
-        assertEquals(1, nextPlayableIndex(listOf(2, 0, 1), 0) { it == 1 })
+        val visited = mutableListOf<Int>()
+        assertNull(offlineSkip(listOf(0, 1, 2), 1) { visited.add(it); false })
+        assertEquals(listOf(2, 0), visited)
+        assertEquals(OfflineSkip(listOf(1), 2), offlineSkip(listOf(0, 1, 2), 1) { it == 2 })
+        assertEquals(OfflineSkip(listOf(2), 0), offlineSkip(listOf(0, 1, 2), 2) { it == 0 })
+        assertNull(offlineSkip(listOf(0), 0) { true })
+        assertEquals(OfflineSkip(listOf(0), 1), offlineSkip(listOf(2, 0, 1), 0) { it == 1 })
+    }
+
+    @Test fun offlineHistoryIncludesOnlyTheBypassedItemsInShuffleOrder() {
+        val order = listOf(2, 4, 3, 0, 1)
+        assertEquals(OfflineSkip(listOf(0, 1, 2), 4), offlineSkip(order, 0) { it == 4 || it == 3 })
+        assertNull(offlineSkip(order, 9) { true })
     }
 }

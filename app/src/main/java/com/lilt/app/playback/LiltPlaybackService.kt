@@ -24,6 +24,8 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.DefaultMediaNotificationProvider
 import com.lilt.app.LiltApplication
 import com.lilt.app.R
+import com.lilt.app.data.SkipAction
+import com.lilt.app.data.SkipHistory
 import com.lilt.app.data.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +105,7 @@ class LiltPlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val player = ShapedPlayer(exo)
-        player.addListener(UnavailableTrackSkipper(player, ::autoSkipUnavailable, ::showPlaybackNotice))
+        player.addListener(UnavailableTrackSkipper(player, ::autoSkipUnavailable, app.skipHistory::record, ::showPlaybackNotice))
         exo.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 skipUnavailable(exo)
@@ -184,10 +186,17 @@ class LiltPlaybackService : MediaLibraryService() {
         val current = exo.currentMediaItem ?: return
         if (canPlay(current)) return
         // An offline queue can use complete local tracks without attempting each missing stream.
-        val next = if (!autoSkipUnavailable() || exo.repeatMode == Player.REPEAT_MODE_ONE) null
-            else nextPlayableIndex(exo.playbackOrder(), exo.currentMediaItemIndex) { canPlay(exo.getMediaItemAt(it)) }
-        if (next == null) { exo.pause(); exo.stop() }
-        else { exo.seekToDefaultPosition(next); exo.prepare() }
+        val skip = if (!autoSkipUnavailable() || exo.repeatMode == Player.REPEAT_MODE_ONE) null
+            else offlineSkip(exo.playbackOrder(), exo.currentMediaItemIndex) { canPlay(exo.getMediaItemAt(it)) }
+        if (skip == null) { exo.pause(); exo.stop(); return }
+        val time = System.currentTimeMillis()
+        val records = if (!app.skipHistory.enabled.value) emptyList() else
+            skip.skipped.takeLast(SkipHistory.MAX_RECORDS).map {
+                exo.getMediaItemAt(it).skipRecord(SkipAction.OFFLINE, time = time)
+            }
+        exo.seekToDefaultPosition(skip.next)
+        app.skipHistory.record(records)
+        exo.prepare()
     }
 
     private fun fetchCurrentLyrics(exo: ExoPlayer) {
