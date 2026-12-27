@@ -229,6 +229,9 @@ fun SettingsScreen(state: AppState, profile: Profile?, vm: LiltViewModel) {
             SettingsToggleRow(Glyph.Adjust, "音质自动降级", state.autoFallback,
                 "首选音质不可用时，尝试以较低音质在线播放", vm::setAutoFallback)
             RowDivider()
+            SettingsToggleRow(Glyph.PlayNext, "自动跳过无法播放的歌曲", state.autoSkipUnavailable,
+                "仅在自动播放时生效，连续 3 首无法播放时暂停", vm::setAutoSkipUnavailable)
+            RowDivider()
             SettingsChoiceRow(Glyph.Download, "下载音质", QualityOptions, state.downloadQuality, vm::setDownloadQuality)
             RowDivider()
             SettingsToggleRow(Glyph.Volume, "音量均衡", state.normalize, "按响度统一不同歌曲的音量", vm::setNormalize)

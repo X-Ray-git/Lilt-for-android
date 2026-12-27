@@ -26,6 +26,7 @@ import com.lilt.app.playback.PlayingQuality
 import com.lilt.app.playback.ResolvedTrack
 import com.lilt.app.playback.RoutingDataSource
 import com.lilt.app.playback.TrackMediaItem
+import com.lilt.app.playback.UnavailableTrackSkipper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -222,6 +223,55 @@ class PlaybackQualityTest {
             player.awaitPlaying(1, 100)
             assertEquals(PlayingQuality("lossless", "lossless"), levels[second])
             assertEquals("hq", levels[first]?.actual)
+        } finally { player.release() }
+    }
+
+    @Test fun automaticTransitionSkipsAnUnavailableTrackButSelectingItKeepsTheError() =
+        withUnavailableTracks("missing-1") { player, messages ->
+            // An intermediate playerError can be visible until the listener prepares the next item.
+            withTimeout(10_000) {
+                while (player.currentMediaItemIndex != 2 || !player.isPlaying || player.currentPosition < 100) delay(30)
+            }
+            assertTrue(messages.single().contains("missing-1"))
+            assertNull(player.playerError)
+
+            player.seekToDefaultPosition(1)
+            withTimeout(8_000) { while (player.playerError == null) delay(30) }
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(1, messages.size)
+        }
+
+    @Test fun threeConsecutiveUnavailableTracksStopBeforeTheNextPlayableTrack() =
+        withUnavailableTracks("missing-1", "missing-2", "missing-3") { player, _ ->
+            withTimeout(10_000) {
+                while (player.currentMediaItemIndex != 3 || player.playerError == null || player.playWhenReady) delay(30)
+            }
+            assertEquals("missing-3", player.currentMediaItem?.mediaId)
+            assertFalse(player.isPlaying)
+        }
+
+    private fun withUnavailableTracks(
+        vararg missing: String,
+        check: suspend (ExoPlayer, List<String>) -> Unit,
+    ) = runBlocking<Unit>(Dispatchers.Main) {
+        val messages = mutableListOf<String>()
+        val factory = sources { uri, quality ->
+            fixtureLink(uri, quality, if (requireNotNull(uri.lastPathSegment) in missing) 104003 else 0)
+        }
+        val player = ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(factory)
+            .setLoadErrorHandlingPolicy(PlaybackLoadPolicy())).build()
+        try {
+            player.addListener(UnavailableTrackSkipper(player, { true }) { messages.add(it) })
+            player.setMediaItems(listOf("first", *missing, "last").map { mid ->
+                TrackMediaItem.toMediaItem(ResolvedTrack(mid, mid, "Fixture", url = "lilt://song/$mid"))
+            })
+            player.prepare()
+            player.play()
+            player.awaitPlaying(0, 100)
+            assertTrue(messages.isEmpty())
+            // Seek inside the good track so ExoPlayer itself performs the cross-track transition.
+            player.seekTo(player.duration - 600)
+            check(player, messages)
         } finally { player.release() }
     }
 

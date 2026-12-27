@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.FlagSet
@@ -54,6 +55,7 @@ class LiltPlaybackService : MediaLibraryService() {
     private var prefetchIdentity: String? = null
     private var lyricJob: Job? = null
     private var lyricMid: String? = null
+    private var playbackNotice: Toast? = null
     private val downloads by lazy { com.lilt.app.data.DownloadLibrary(this) }
 
     override fun onCreate() {
@@ -101,6 +103,7 @@ class LiltPlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val player = ShapedPlayer(exo)
+        player.addListener(UnavailableTrackSkipper(player, ::autoSkipUnavailable, ::showPlaybackNotice))
         exo.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 skipUnavailable(exo)
@@ -155,6 +158,7 @@ class LiltPlaybackService : MediaLibraryService() {
 
     /** Drop an open network loader so a complete alternate quality can be selected immediately. */
     private fun reopenOffline(exo: ExoPlayer) {
+        if (exo.playerError != null) return
         val app = application as LiltApplication
         val item = exo.currentMediaItem ?: return
         val uri = item.localConfiguration?.uri ?: return
@@ -164,6 +168,11 @@ class LiltPlaybackService : MediaLibraryService() {
         if (current?.local == true || app.audioCache.cachedQuality(item.mediaId, requested, false) == requested) return
         val index = exo.currentMediaItemIndex
         val position = exo.currentPosition
+        // Losing the network during a stream is different from starting an offline queue.
+        if (exo.playWhenReady && !canPlay(item)) {
+            exo.pause()
+            showPlaybackNotice("网络连接中断，已暂停播放")
+        }
         exo.stop()
         exo.seekTo(index, position)
         if (exo.playWhenReady && canPlay(item)) exo.prepare()
@@ -171,11 +180,12 @@ class LiltPlaybackService : MediaLibraryService() {
 
     private fun skipUnavailable(exo: ExoPlayer) {
         val app = application as LiltApplication
-        if (app.network.isOnline || !exo.playWhenReady || exo.mediaItemCount == 0) return
+        if (app.network.isOnline || !exo.playWhenReady || exo.mediaItemCount == 0 || exo.playerError != null) return
         val current = exo.currentMediaItem ?: return
         if (canPlay(current)) return
-        // Traverse the actual shuffle order without repeat, then wrap once. Repeat-one cannot loop.
-        val next = nextPlayableIndex(exo.playbackOrder(), exo.currentMediaItemIndex) { canPlay(exo.getMediaItemAt(it)) }
+        // An offline queue can use complete local tracks without attempting each missing stream.
+        val next = if (!autoSkipUnavailable() || exo.repeatMode == Player.REPEAT_MODE_ONE) null
+            else nextPlayableIndex(exo.playbackOrder(), exo.currentMediaItemIndex) { canPlay(exo.getMediaItemAt(it)) }
         if (next == null) { exo.pause(); exo.stop() }
         else { exo.seekToDefaultPosition(next); exo.prepare() }
     }
@@ -200,6 +210,12 @@ class LiltPlaybackService : MediaLibraryService() {
 
     private fun preferredQuality() = preferences.getString("quality", "standard") ?: "standard"
     private fun autoFallback() = preferences.getBoolean("auto_fallback", true)
+    private fun autoSkipUnavailable() = preferences.getBoolean("auto_skip_unavailable", true)
+
+    private fun showPlaybackNotice(message: String) {
+        playbackNotice?.cancel()
+        playbackNotice = Toast.makeText(this, message, Toast.LENGTH_SHORT).also { it.show() }
+    }
 
     private fun prefetchNext(exo: ExoPlayer, onlineAudio: () -> PlaybackAudioSource) {
         val app = application as LiltApplication
