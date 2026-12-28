@@ -52,6 +52,26 @@ class DiagnosticLogTest {
         assertTrue(log.read().lines().single().endsWith("已读取本地登录状态"))
     }
 
+    @Test fun renewalCausesRemainReadableAlongsideLegacyRowsAfterRestart() = runBlocking<Unit> {
+        val directory = temporary.newFolder()
+        val now = 1_800_000_000_000L
+        File(directory, "session.log").writeText("${now - 1}|REFRESH_TEMPORARY_FAILURE|10006||\n")
+        val log = DiagnosticLog(directory, now = { now })
+        log.record(DiagnosticEvent.REFRESH_API_FAILED, 10006)
+        log.record(DiagnosticEvent.REFRESH_NETWORK_FAILED)
+        log.record(DiagnosticEvent.REFRESH_RESPONSE_INVALID)
+        log.record(DiagnosticEvent.REFRESH_ACCOUNT_MISMATCH)
+        val text = log.read()
+        val lines = text.lines()
+        assertEquals(5, lines.size)
+        assertTrue(lines[0].endsWith("续期暂时失败，保留登录状态，服务码 10006"))
+        assertTrue(lines[1].endsWith("续期接口返回错误，保留登录状态，服务码 10006"))
+        assertTrue(lines[2].endsWith("续期网络请求失败，保留登录状态"))
+        assertTrue(lines[3].endsWith("续期响应无效或无法解析，保留登录状态"))
+        assertTrue(lines[4].endsWith("续期返回的账号不匹配，保留原登录状态"))
+        assertEquals(text, DiagnosticLog(directory, now = { now }).read())
+    }
+
     @Test fun playbackPreservesLegacyRowsAndDistinguishesActualQualities() = runBlocking<Unit> {
         val directory = temporary.newFolder()
         val now = 1_800_000_000_000L

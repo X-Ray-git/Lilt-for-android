@@ -942,18 +942,7 @@ class QqMusicRepository(
 
     private suspend fun refreshSession(s: MusicSession): MusicSession {
         val device = requireNotNull(s.device)
-        val parameters = json(
-            "openid" to s.openId, "refresh_token" to s.refreshToken, "str_musicid" to s.musicId, "musickey" to s.musicKey,
-            "unionid" to s.unionId, "refresh_key" to s.refreshKey, "loginMode" to 2,
-        )
-        if (s.loginType == 2) parameters.put("musicid", s.musicId)
-        val renewed = exchangeLogin(parameters, device, s)
-        return renewed.copy(
-            openId = renewed.openId.ifEmpty { s.openId }, refreshToken = renewed.refreshToken.ifEmpty { s.refreshToken },
-            unionId = renewed.unionId.ifEmpty { s.unionId }, refreshKey = renewed.refreshKey.ifEmpty { s.refreshKey },
-            name = renewed.name.ifEmpty { s.name }, avatar = renewed.avatar.ifEmpty { s.avatar },
-            encryptUin = renewed.encryptUin.ifEmpty { s.encryptUin },
-        )
+        return s.mergeRenewal(exchangeLogin(s.renewalParameters(), device, s))
     }
 
     /** music.login's Login, for WeChat codes and credential renewal; the device is kept with the session. */

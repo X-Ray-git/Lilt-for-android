@@ -34,6 +34,9 @@ internal data class MusicSession(
     val unionId: String = "",
     val refreshKey: String = "",
     val device: LoginDevice? = null,
+    // QQ OAuth metadata is separate from the music key's lifetime. Older installs lack both.
+    val accessToken: String = "",
+    val accessTokenExpiry: Long = 0,
 ) {
     val expiresAt: Long? get() = if (createdAt > 0 && expiresIn > 0 && expiresIn <= Long.MAX_VALUE - createdAt)
         createdAt + expiresIn else null
@@ -52,11 +55,46 @@ internal data class MusicSession(
         .put("chid", "10003505").put("tmeAppID", "qqmusic"))
         .put("qq", musicId).put("authst", musicKey).put("tmeLoginType", loginType)
 
+    /** LoginServer.Login uses different wire types for QQ and WeChat. Keep the stored ID as text. */
+    fun renewalParameters(): JSONObject = JSONObject().apply {
+        put("loginMode", 2)
+        put("openid", openId)
+        put("refresh_token", refreshToken)
+        put("musickey", musicKey)
+        put("refresh_key", refreshKey)
+        if (loginType == 2) {
+            val id = musicId.toLongOrNull()?.takeIf { it > 0 }
+                ?: throw MusicApiException("本地登录账号标识无效")
+            put("musicid", id)
+            put("access_token", accessToken)
+            put("expired_in", accessTokenExpiry)
+        } else {
+            put("str_musicid", musicId)
+            put("unionid", unionId)
+        }
+    }
+
+    /** A renewal can rotate only some credentials or omit display metadata. */
+    fun mergeRenewal(fresh: MusicSession): MusicSession {
+        if (!sameAccount(fresh)) return fresh // SessionRenewal rejects mismatched replies before saving.
+        return fresh.copy(
+            openId = fresh.openId.ifEmpty { openId }, refreshToken = fresh.refreshToken.ifEmpty { refreshToken },
+            unionId = fresh.unionId.ifEmpty { unionId }, refreshKey = fresh.refreshKey.ifEmpty { refreshKey },
+            name = fresh.name.ifEmpty { name }, avatar = fresh.avatar.ifEmpty { avatar },
+            encryptUin = fresh.encryptUin.ifEmpty { encryptUin }, device = device,
+            accessToken = fresh.accessToken.ifEmpty { accessToken },
+            accessTokenExpiry = if (fresh.accessTokenExpiry > 0 || fresh.accessToken.isNotEmpty() && fresh.accessToken != accessToken)
+                fresh.accessTokenExpiry else accessTokenExpiry,
+        )
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("musicid", musicId); put("musickey", musicKey); put("loginType", loginType)
         put("musickeyCreateTime", createdAt); put("keyExpiresIn", expiresIn)
         put("nick", name); put("logo", avatar); put("encryptUin", encryptUin)
         put("openid", openId); put("refresh_token", refreshToken); put("unionid", unionId); put("refresh_key", refreshKey)
+        if (accessToken.isNotEmpty()) put("access_token", accessToken)
+        if (accessTokenExpiry > 0) put("expired_at", accessTokenExpiry)
         device?.let { put("device", it.toJson()) }
     }
 
@@ -65,7 +103,7 @@ internal data class MusicSession(
             data.opt("musicid")?.toString().orEmpty(), data.text("musickey"), data.optInt("loginType"),
             data.number("musickeyCreateTime"), data.number("keyExpiresIn"), data.text("nick"), data.text("logo"),
             data.text("encryptUin"), data.text("openid"), data.text("refresh_token"), data.text("unionid"), data.text("refresh_key"),
-            LoginDevice.fromJson(data.optJSONObject("device")),
+            LoginDevice.fromJson(data.optJSONObject("device")), data.text("access_token"), data.number("expired_at"),
         )
 
         /**
@@ -73,13 +111,13 @@ internal data class MusicSession(
          * account by str_musicid; optional expiry fields may arrive as numeric strings.
          */
         fun fromLoginResponse(body: JSONObject, expectedType: Int, key: String = "req"): MusicSession {
-            val req = body.optJSONObject(key)
-            if (!body.has("code") || req == null || !req.has("code")) throw MusicApiException("QQ 音乐未返回登录状态（L202）")
-            val gateway = body.statusCode("code")
-            val business = req.statusCode("code")
-            if (gateway == null || business == null) throw MusicApiException("QQ 音乐返回的登录状态无效（L202）")
-            if (gateway != 0 || business != 0) {
-                throw MusicApiException("QQ 音乐登录请求失败（服务码 $gateway/$business）", if (gateway == 0) business else gateway,
+            val gateway = body.statusCode("code") ?: throw MusicApiException("QQ 音乐返回的登录状态无效（L202）")
+            // A gateway error may have no per-request envelope. It cannot invalidate a session.
+            if (gateway != 0) throw MusicApiException("QQ 音乐登录请求失败（服务码 $gateway）", gateway)
+            val req = body.optJSONObject(key) ?: throw MusicApiException("QQ 音乐未返回登录状态（L202）")
+            val business = req.statusCode("code") ?: throw MusicApiException("QQ 音乐返回的登录状态无效（L202）")
+            if (business != 0) {
+                throw MusicApiException("QQ 音乐登录请求失败（服务码 $gateway/$business）", business,
                     loginRejected = isLoginRejection(gateway, business))
             }
             val data = req.optJSONObject("data") ?: throw MusicApiException("QQ 音乐未返回登录数据（L203）")
@@ -90,7 +128,9 @@ internal data class MusicSession(
             if (loginType != expectedType) throw MusicApiException("QQ 音乐返回未支持的登录类型（$loginType）")
             val session = MusicSession(id, musicKey, loginType, data.number("musickeyCreateTime"), data.number("keyExpiresIn"),
                 data.text("nick"), data.text("logo"), data.text("encryptUin"), data.text("openid"), data.text("refresh_token"),
-                data.text("unionid"), data.text("refresh_key"))
+                data.text("unionid"), data.text("refresh_key"),
+                accessToken = if (expectedType == 2) data.text("access_token") else "",
+                accessTokenExpiry = if (expectedType == 2) data.number("expired_at", "expired_in").coerceAtLeast(0L) else 0L)
             if (!session.valid) throw MusicApiException("QQ 音乐返回的凭据已过期，请稍后重试")
             return session
         }

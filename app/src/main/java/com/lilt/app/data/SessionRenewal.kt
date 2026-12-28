@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import org.json.JSONException
+import java.io.IOException
 
 /**
  * One login and one renewal in flight for the application. A cancelled lyrics/cover
@@ -161,6 +164,7 @@ internal class SessionRenewal(
         val task = scope.async(start = CoroutineStart.LAZY) {
             record(reason, code, null, null)
             val job = coroutineContext.job
+            var failure = DiagnosticEvent.REFRESH_TEMPORARY_FAILURE
             try {
                 val prepared = if (s.device != null) s else {
                     // GetSession is anonymous. Its errors cannot reject this account.
@@ -175,8 +179,20 @@ internal class SessionRenewal(
                         live.copy(device = device).also(::commitLocked)
                     }
                 }
-                val fresh = exchange(prepared)
-                if (!fresh.sameAccount(prepared) || !fresh.validAt(now())) throw MusicApiException(TEMPORARY)
+                // Only classify exchange failures. Local persistence can also throw an IOException.
+                val fresh = try {
+                    exchange(prepared)
+                } catch (e: Exception) {
+                    failure = exchangeFailure(e)
+                    throw e
+                }
+                // An echoed key without lifetime information cannot revive an expired session.
+                if (!fresh.sameAccount(prepared) || !fresh.validAt(now()) ||
+                    fresh.musicKey == prepared.musicKey && fresh.expiresAt == null) {
+                    failure = if (fresh.sameAccount(prepared)) DiagnosticEvent.REFRESH_RESPONSE_INVALID
+                        else DiagnosticEvent.REFRESH_ACCOUNT_MISMATCH
+                    throw MusicApiException(TEMPORARY)
+                }
                 synchronized(lock) {
                     requireActiveLocked(job)
                     commitLocked(fresh)
@@ -205,8 +221,8 @@ internal class SessionRenewal(
                     failures++
                     retryReason = reason
                     retryAt = if (error?.loginRejected == true) live.expiresAt else now() + backoff
-                    record(if (error?.loginRejected == true) DiagnosticEvent.REFRESH_DENIED
-                        else DiagnosticEvent.REFRESH_TEMPORARY_FAILURE, error?.serviceCode, null, null)
+                    record(if (error?.loginRejected == true) DiagnosticEvent.REFRESH_DENIED else failure,
+                        error?.serviceCode, null, null)
                     scheduleLocked()
                     throw MusicApiException(TEMPORARY, error?.serviceCode, e)
                 }
@@ -215,6 +231,14 @@ internal class SessionRenewal(
         running = task
         task.start()
         return task
+    }
+
+    private fun exchangeFailure(error: Exception): DiagnosticEvent = when {
+        error is MusicApiException && error.serviceCode != null -> DiagnosticEvent.REFRESH_API_FAILED
+        error is TimeoutCancellationException || error is IOException && error !is MusicApiException ||
+            error.cause is IOException && error.cause !is MusicApiException -> DiagnosticEvent.REFRESH_NETWORK_FAILED
+        error is MusicApiException || error is JSONException -> DiagnosticEvent.REFRESH_RESPONSE_INVALID
+        else -> DiagnosticEvent.REFRESH_TEMPORARY_FAILURE
     }
 
     private fun requireActiveLocked(job: Job): MusicSession {

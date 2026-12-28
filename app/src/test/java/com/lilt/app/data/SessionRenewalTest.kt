@@ -15,6 +15,8 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionRenewalTest {
@@ -31,11 +33,12 @@ class SessionRenewalTest {
     private fun TestScope.machine(
         session: MusicSession = initial,
         register: suspend () -> LoginDevice = { error("Unexpected registration") },
+        save: (MusicSession) -> Unit = { saved += it },
         exchange: suspend (MusicSession) -> MusicSession = { fresh },
     ) = SessionRenewal(session,
         // Match the repository's supervisor: a failed async renewal is handled by the retry timer.
         backgroundScope + SupervisorJob(backgroundScope.coroutineContext.job), Any(),
-        save = { saved += it }, forget = { forgotten += it }, register = register,
+        save = save, forget = { forgotten += it }, register = register,
         exchange = { attempts += it; exchange(it) },
         record = { event, code, _, _ -> events += event to code },
         now = { 10_000L + asleepSeconds + testScheduler.currentTime / 1_000 })
@@ -84,6 +87,7 @@ class SessionRenewalTest {
         advance(1)
         assertTrue(forgotten.isEmpty())
         assertEquals(expired, account.current)
+        assertEquals(DiagnosticEvent.REFRESH_NETWORK_FAILED, events.last().first)
         advance(60)
         assertEquals(fresh, account.current)
         assertEquals(2, attempts.size)
@@ -152,6 +156,41 @@ class SessionRenewalTest {
         assertEquals(legacy, account.current)
         assertTrue(forgotten.isEmpty() && attempts.isEmpty())
         assertTrue(DiagnosticEvent.REFRESH_TEMPORARY_FAILURE to 1000 in events)
+        assertFalse(events.any { it.first == DiagnosticEvent.REFRESH_API_FAILED })
+    }
+
+    @Test fun renewalDistinguishesApiNetworkAndUnusableResponsesWithoutClearingLogin() = runTest {
+        val account = machine(expired) {
+            when (attempts.size) {
+                1 -> response(10006)
+                2 -> throw MusicApiException("test", cause = SocketTimeoutException())
+                3 -> MusicSession.fromLoginResponse(MusicParsers.jsonResponse("invalid".toByteArray()), 2)
+                4 -> response("invalid")
+                else -> fresh
+            }
+        }
+        account.setOnline(true)
+        testScheduler.runCurrent()
+        assertEquals(DiagnosticEvent.REFRESH_API_FAILED to 10006, events.last())
+        assertFalse(failure { account.active() }.loginRejected)
+        advance(60)
+        assertEquals(DiagnosticEvent.REFRESH_NETWORK_FAILED to null, events.last())
+        advance(300)
+        assertEquals(DiagnosticEvent.REFRESH_RESPONSE_INVALID to null, events.last())
+        advance(900)
+        assertEquals(DiagnosticEvent.REFRESH_RESPONSE_INVALID to null, events.last())
+        assertEquals(expired, account.current)
+        advance(3600)
+        assertEquals(fresh, account.current)
+        assertTrue(forgotten.isEmpty())
+    }
+
+    @Test fun failedLocalCommitIsNotReportedAsNetworkFailure() = runTest {
+        val account = machine(expired, save = { throw IOException("test") })
+        assertFalse(failure { account.active() }.loginRejected)
+        assertTrue(events.any { it.first == DiagnosticEvent.SESSION_SAVE_FAILED })
+        assertFalse(events.any { it.first == DiagnosticEvent.REFRESH_NETWORK_FAILED })
+        assertEquals(expired, account.current)
     }
 
     @Test fun temporaryErrorsBackOffAndKeepRegisteredDeviceAcrossRetries() = runTest {
@@ -206,10 +245,12 @@ class SessionRenewalTest {
     }
 
     @Test fun mismatchedOrStaleReplyNeverOverwritesLocalSession() = runTest {
-        for (bad in listOf(fresh.copy(musicId = "456"), fresh.copy(loginType = 1), expired)) {
+        for (bad in listOf(fresh.copy(musicId = "456"), fresh.copy(loginType = 1), expired, expired.copy(expiresIn = 0))) {
             val account = machine(expired) { bad }
             assertFalse(failure { account.active() }.loginRejected)
             assertEquals(expired, account.current)
+            assertEquals(if (bad.sameAccount(expired)) DiagnosticEvent.REFRESH_RESPONSE_INVALID
+                else DiagnosticEvent.REFRESH_ACCOUNT_MISMATCH, events.last().first)
         }
         assertTrue(saved.isEmpty() && forgotten.isEmpty())
     }
